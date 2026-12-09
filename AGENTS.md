@@ -78,7 +78,7 @@ elides the `hydra-` prefix, so slash commands are `/hydra ahp <verb>`.
 
 ## Conventions
 
-- TypeScript, ESM, tsup (`bundle: false`, target node20), vitest, npm with
+- TypeScript, ESM, tsup (`bundle: false`, target node22), vitest, npm with
   `package-lock.json` (no pnpm lockfile).
 - Never touch the real `~/.hydra-acp` or daemon in tests; use a scratch daemon
   with `HYDRA_ACP_HOME` and its own port.
