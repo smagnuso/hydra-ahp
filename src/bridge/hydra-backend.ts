@@ -21,6 +21,7 @@ import { HydraHttpError, type HydraRest, type HydraSessionEntry } from "../hydra
 import type { HydraSessions } from "../hydra/sessions.js";
 import { logger } from "../util/log.js";
 import { AHP_CHAT_KEY, AHP_URI_KEY, type Catalog, type SideOrigin } from "./catalog.js";
+import { repoRoot } from "../changesets/git.js";
 import { toConfigState } from "./config.js";
 import { chatKey, cwdToUri, defaultChatUri, isChatUri, isSessionUri, sessionKey, uriToCwd } from "./ids.js";
 import { emptyChat } from "./replay.js";
@@ -51,8 +52,15 @@ interface Draft {
   provider: string | undefined;
   cwd: string | undefined;
   picks: Record<string, string>;
+  // Run the session in an isolated hydra workspace (a git worktree) instead of directly in cwd.
+  worktree: boolean;
   createdAt: number;
 }
+
+// Not an agent option: it shapes where the session starts, so it has no `acp.` prefix and is never sent to the agent.
+const TARGET_PROPERTY = "target";
+const TARGET_WORKSPACE = "workspace";
+const TARGET_WORKTREE = "worktree";
 
 const refuse = (reason: string): ActionDecision => ({ accept: false, reason });
 
@@ -445,6 +453,8 @@ export class HydraBackend implements Backend {
         return this.disposeChat(body);
       case "resolveSessionConfig":
         return this.resolveSessionConfig(body);
+      case "sessionConfigCompletions":
+        return { items: [] };
       case "fetchTurns":
         return this.fetchTurns(body);
       default:
@@ -452,20 +462,31 @@ export class HydraBackend implements Backend {
     }
   }
 
-  // The settings a new session of this agent will offer: the set last seen from a session of it, with the client's picks applied.
-  private resolveSessionConfig(params: Record<string, unknown>): { schema: object; values: Record<string, unknown> } {
+  // The settings a new session of this agent will offer: the set last seen from a session of it, with the client's picks applied,
+  // and where to start it when the folder is a git repository.
+  private async resolveSessionConfig(params: Record<string, unknown>): Promise<{ schema: object; values: Record<string, unknown> }> {
     const provider = typeof params.provider === "string" ? params.provider : this.catalog.agents()[0]?.provider;
-    const state = toConfigState(this.catalog.knownConfigFor(provider));
-    if (!state) {
-      return { schema: { type: "object", properties: {} }, values: {} };
-    }
     const picks = (params.config ?? {}) as Record<string, unknown>;
+    const state = toConfigState(this.catalog.knownConfigFor(provider));
+    const properties: Record<string, unknown> = { ...(state?.schema.properties ?? {}) };
     const values: Record<string, unknown> = {};
-    for (const [key, schema] of Object.entries(state.schema.properties)) {
+    for (const [key, schema] of Object.entries(state?.schema.properties ?? {})) {
       const pick = picks[key];
-      values[key] = typeof pick === "string" && schema.enum?.includes(pick) ? pick : state.values[key];
+      values[key] = typeof pick === "string" && schema.enum?.includes(pick) ? pick : state?.values[key];
     }
-    return { schema: state.schema, values };
+    const cwd = typeof params.workingDirectory === "string" ? uriToCwd(params.workingDirectory) : undefined;
+    if (cwd && (await repoRoot(cwd)) !== undefined) {
+      properties[TARGET_PROPERTY] = {
+        type: "string",
+        title: "Start in",
+        description: "A worktree gives the session its own checkout, so its edits cannot collide with other sessions.",
+        enum: [TARGET_WORKSPACE, TARGET_WORKTREE],
+        enumLabels: ["Folder", "Worktree"],
+        default: TARGET_WORKSPACE,
+      };
+      values[TARGET_PROPERTY] = picks[TARGET_PROPERTY] === TARGET_WORKTREE ? TARGET_WORKTREE : TARGET_WORKSPACE;
+    }
+    return { schema: { type: "object", properties }, values };
   }
 
   private async fetchTurns(params: Record<string, unknown>): Promise<Record<string, never>> {
@@ -482,7 +503,7 @@ export class HydraBackend implements Backend {
     return {};
   }
 
-  private createSession(params: Record<string, unknown>): null {
+  private async createSession(params: Record<string, unknown>): Promise<null> {
     const channel = params.channel;
     if (typeof channel !== "string" || !isSessionUri(channel)) {
       throw new RpcError(ErrorCodes.InvalidParams, "channel must be a session URI such as <provider>:/<id>");
@@ -515,15 +536,20 @@ export class HydraBackend implements Backend {
       channel,
     );
     const chat = defaultChatUri(channel);
-    const offered = this.resolveSessionConfig({ provider, config: params.config });
+    const offered = await this.resolveSessionConfig({
+      provider,
+      config: params.config,
+      ...(cwd ? { workingDirectory: cwdToUri(cwd) } : {}),
+    });
     log.debug(`createSession ${channel} provider=${String(provider)} config=${JSON.stringify(params.config ?? null)} offered=${JSON.stringify(offered.values)}`);
     const picks = Object.fromEntries(
-      Object.entries(offered.values).filter((pair): pair is [string, string] => typeof pair[1] === "string"),
+      Object.entries(offered.values).filter((pair): pair is [string, string] => typeof pair[1] === "string" && pair[0] !== TARGET_PROPERTY),
     );
+    const worktree = offered.values[TARGET_PROPERTY] === TARGET_WORKTREE;
     const config = Object.keys(offered.values).length > 0 ? ({ schema: offered.schema, values: offered.values } as SessionConfigState) : undefined;
     this.core.createChannel(channel, summaryToSessionState(summary, "creating", config));
     this.core.createChannel(chat, emptyChat(chat, summary.title, now, STATUS_IDLE));
-    this.drafts.set(channel, { channel, chat, provider, cwd, picks, createdAt: Date.now() });
+    this.drafts.set(channel, { channel, chat, provider, cwd, picks, worktree, createdAt: Date.now() });
     return null;
   }
 
@@ -599,6 +625,7 @@ export class HydraBackend implements Backend {
       return refuse("settings are changed one at a time");
     }
     const picks: Array<[string, string]> = [];
+    let worktree = draft.worktree;
     for (const [property, value] of Object.entries((body.config ?? {}) as Record<string, unknown>)) {
       const schema = config.schema.properties[property];
       if (!schema) {
@@ -607,8 +634,13 @@ export class HydraBackend implements Backend {
       if (typeof value !== "string" || !schema.enum?.includes(value)) {
         return refuse(`${String(value)} is not a valid value for ${property}`);
       }
+      if (property === TARGET_PROPERTY) {
+        worktree = value === TARGET_WORKTREE;
+        continue;
+      }
       picks.push([property, value]);
     }
+    draft.worktree = worktree;
     for (const [property, value] of picks) {
       draft.picks[property] = value;
     }
@@ -639,12 +671,14 @@ export class HydraBackend implements Backend {
 
   // The session's first turn: Hydra only hears of the session now, with the folder and settings the client ended up with.
   private async materialize(draft: Draft): Promise<void> {
-    const { channel, chat, provider, cwd, picks } = draft;
+    const { channel, chat, provider, cwd, picks, worktree } = draft;
     let hydraId: string | undefined;
     try {
       const created = await this.rest.createSession({
         ...(provider ? { agentId: provider } : {}),
         ...(cwd ? { cwd } : {}),
+        // required: a worktree that cannot be made must fail the start, not quietly run in the shared folder.
+        ...(worktree ? { workspace: { required: true } } : {}),
       });
       hydraId = created.sessionId;
       await this.extState.set(hydraId, AHP_URI_KEY, channel);

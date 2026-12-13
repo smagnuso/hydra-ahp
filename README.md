@@ -151,6 +151,10 @@ session to the group; a fork copies the source chat's history up to a turn, and
 a side chat gets that history as context but shows only its own turns. Deleting
 a chat deletes its hydra session, and deleting the session deletes them all.
 
+When the folder is a git repository, a new session offers a **Start in** setting: `Folder` (the default) or `Worktree`. A worktree
+runs the session in its own hydra workspace, so its edits cannot collide with other sessions, and the start fails if hydra
+cannot make one.
+
 A session lives at `<agent>:/<hydra session id>`, because VS Code picks the
 content provider by the URI's scheme.
 
