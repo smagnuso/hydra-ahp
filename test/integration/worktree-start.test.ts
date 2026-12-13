@@ -52,6 +52,35 @@ describe("starting a session in a worktree against a scratch daemon", () => {
     expect((await resolve(WORK_URI)).schema.properties).not.toHaveProperty("target");
   });
 
+  // As VS Code does: a draft with no settings, then its own settings and the pick in one configChanged, then the first turn.
+  async function startAsVsCode(channel: string, target: string) {
+    const before = new Set((await daemon.admin.listSessions({ includeNonInteractive: true })).sessions.map((row) => row.sessionId));
+    await ahp.session.client.request("createSession", { channel, provider: "fake", workingDirectories: [cwdToUri(repo)], config: {} } as never);
+    const chat = defaultChatUri(channel);
+    await ahp.session.client.subscribe(channel);
+    await ahp.session.client.subscribe(chat);
+    const { clientSeq } = ahp.session.client.dispatch(
+      channel,
+      act({ type: "session/configChanged", config: { sensitiveEditLocations: [{ path: ".github/agents", isDirectory: true }], target } }),
+    );
+    const echo = await ahp.session.waitFor((e) => e.origin?.clientSeq === clientSeq, 8000);
+    expect(echo.rejectionReason).toBeUndefined();
+    ahp.session.client.dispatch(
+      chat,
+      act({ type: "chat/turnStarted", turnId: `vscode-${target}`, startedAt: new Date().toISOString(), message: { text: "ping", origin: { kind: "user" } } }),
+    );
+    return until("session created", async () => {
+      const rows = (await daemon.admin.listSessions({ includeNonInteractive: true })).sessions;
+      return rows.find((row) => !before.has(row.sessionId));
+    });
+  }
+
+  it("takes the pick alongside the settings VS Code sends itself", async () => {
+    const row = (await startAsVsCode("fake:/6f1c1d52-0a64-4c3e-9d0e-7c9a2f1b8e03", "worktree")) as { cwd?: string; workspace?: { sourceCwd: string } };
+    expect(row.workspace?.sourceCwd).toBe(repo);
+    expect(row.cwd).not.toBe(repo);
+  });
+
   async function start(channel: string, target: string | undefined) {
     const before = new Set((await daemon.admin.listSessions({ includeNonInteractive: true })).sessions.map((row) => row.sessionId));
     await ahp.session.client.request("createSession", {

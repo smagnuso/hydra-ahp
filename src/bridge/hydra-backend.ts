@@ -628,8 +628,9 @@ export class HydraBackend implements Backend {
     let worktree = draft.worktree;
     for (const [property, value] of Object.entries((body.config ?? {}) as Record<string, unknown>)) {
       const schema = config.schema.properties[property];
+      // VS Code sends its own settings (sensitiveEditLocations, ...) alongside ours; they are not this host's to refuse.
       if (!schema) {
-        return refuse(`unknown setting ${property}`);
+        continue;
       }
       if (typeof value !== "string" || !schema.enum?.includes(value)) {
         return refuse(`${String(value)} is not a valid value for ${property}`);
