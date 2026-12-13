@@ -144,7 +144,7 @@ export class HydraRest {
     return this.request("GET", `/v1/sessions/${encodeURIComponent(id)}`);
   }
 
-  createSession(body: { cwd?: string; agentId?: string; remote?: string; workspace?: { label?: string; required?: boolean } }): Promise<{
+  createSession(body: { cwd?: string; agentId?: string; remote?: string; workspace?: { label?: string; required?: boolean; ref?: string } }): Promise<{
     sessionId: string;
     agentId?: string;
     cwd?: string;

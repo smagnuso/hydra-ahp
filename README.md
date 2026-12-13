@@ -153,7 +153,8 @@ a chat deletes its hydra session, and deleting the session deletes them all.
 
 When the folder is a git repository, a new session offers a **Start in** setting: `Folder` (the default) or `Worktree`. A worktree
 runs the session in its own hydra workspace, so its edits cannot collide with other sessions, and the start fails if hydra
-cannot make one.
+cannot make one. Picking a worktree also offers a **Base branch**, searchable, that the worktree starts from (it needs a hydra
+with `workspace.ref`; an older one starts from the current commit).
 
 A session lives at `<agent>:/<hydra session id>`, because VS Code picks the
 content provider by the URI's scheme.

@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process";
-import { mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
@@ -53,7 +53,7 @@ describe("starting a session in a worktree against a scratch daemon", () => {
   });
 
   // As VS Code does: a draft with no settings, then its own settings and the pick in one configChanged, then the first turn.
-  async function startAsVsCode(channel: string, target: string) {
+  async function startAsVsCode(channel: string, target: string, extra: Record<string, unknown> = {}) {
     const before = new Set((await daemon.admin.listSessions({ includeNonInteractive: true })).sessions.map((row) => row.sessionId));
     await ahp.session.client.request("createSession", { channel, provider: "fake", workingDirectories: [cwdToUri(repo)], config: {} } as never);
     const chat = defaultChatUri(channel);
@@ -61,7 +61,7 @@ describe("starting a session in a worktree against a scratch daemon", () => {
     await ahp.session.client.subscribe(chat);
     const { clientSeq } = ahp.session.client.dispatch(
       channel,
-      act({ type: "session/configChanged", config: { sensitiveEditLocations: [{ path: ".github/agents", isDirectory: true }], target } }),
+      act({ type: "session/configChanged", config: { sensitiveEditLocations: [{ path: ".github/agents", isDirectory: true }], target, ...extra } }),
     );
     const echo = await ahp.session.waitFor((e) => e.origin?.clientSeq === clientSeq, 8000);
     expect(echo.rejectionReason).toBeUndefined();
@@ -79,6 +79,39 @@ describe("starting a session in a worktree against a scratch daemon", () => {
     const row = (await startAsVsCode("fake:/6f1c1d52-0a64-4c3e-9d0e-7c9a2f1b8e03", "worktree")) as { cwd?: string; workspace?: { sourceCwd: string } };
     expect(row.workspace?.sourceCwd).toBe(repo);
     expect(row.cwd).not.toBe(repo);
+  });
+
+  it("offers the base branch once a worktree is picked, and lists branches for it", async () => {
+    const git = (...args: string[]) => execFileSync("git", args, { cwd: repo, encoding: "utf8" }).trim();
+    const main = git("symbolic-ref", "--short", "HEAD");
+    git("branch", "release");
+    git("branch", "hydra/s-internal");
+    expect((await resolve(cwdToUri(repo))).schema.properties).not.toHaveProperty("baseBranch");
+    const offered = await resolve(cwdToUri(repo), { target: "worktree" });
+    expect(offered.schema.properties.baseBranch).toMatchObject({ enumDynamic: true });
+    expect(offered.values.baseBranch).toBe(main);
+    const complete = (query: string) =>
+      ahp.session.client.request("sessionConfigCompletions", {
+        channel: ROOT,
+        provider: "fake",
+        workingDirectory: cwdToUri(repo),
+        property: "baseBranch",
+        query,
+      } as never) as unknown as Promise<{ items: Array<{ value: string }> }>;
+    expect((await complete("")).items.map((item) => item.value)).toEqual(expect.arrayContaining([main, "release"]));
+    expect((await complete("")).items.map((item) => item.value)).not.toContain("hydra/s-internal");
+    expect((await complete("rele")).items.map((item) => item.value)).toEqual(["release"]);
+  });
+
+  it("starts the worktree from the chosen branch", async () => {
+    const git = (...args: string[]) => execFileSync("git", args, { cwd: repo, stdio: "ignore" });
+    git("branch", "-f", "release", "HEAD");
+    writeFileSync(join(repo, "later.txt"), "later\n");
+    git("add", "later.txt");
+    git("-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-q", "-m", "later");
+    const row = (await startAsVsCode("fake:/6f1c1d52-0a64-4c3e-9d0e-7c9a2f1b8e04", "worktree", { baseBranch: "release" })) as { cwd?: string };
+    expect(existsSync(join(row.cwd as string, "a.txt"))).toBe(true);
+    expect(existsSync(join(row.cwd as string, "later.txt"))).toBe(false);
   });
 
   async function start(channel: string, target: string | undefined) {

@@ -55,6 +55,32 @@ export async function repoRoot(cwd: string): Promise<string | undefined> {
   }
 }
 
+// The branch HEAD is on; undefined when detached or outside a repository.
+export async function currentBranch(cwd: string): Promise<string | undefined> {
+  try {
+    const name = (await git(cwd, ["symbolic-ref", "--quiet", "--short", "HEAD"])).toString("utf8").trim();
+    return name === "" ? undefined : name;
+  } catch {
+    return undefined;
+  }
+}
+
+// Local and remote branches whose name contains the query, the current one first; hydra's own workspace branches are left out.
+export async function branchNames(cwd: string, query: string, limit: number): Promise<string[]> {
+  try {
+    const out = (await git(cwd, ["for-each-ref", "--format=%(refname:short)", "--sort=-committerdate", "refs/heads", "refs/remotes"])).toString("utf8");
+    const needle = query.toLowerCase();
+    const names = out
+      .split("\n")
+      .filter((name) => name !== "" && !name.endsWith("/HEAD") && !name.startsWith("hydra/") && name.toLowerCase().includes(needle));
+    const current = await currentBranch(cwd);
+    const ordered = current !== undefined && names.includes(current) ? [current, ...names.filter((name) => name !== current)] : names;
+    return ordered.slice(0, limit);
+  } catch {
+    return [];
+  }
+}
+
 async function sameDirectory(a: string, b: string): Promise<boolean> {
   try {
     return (await realpath(a)) === (await realpath(b));

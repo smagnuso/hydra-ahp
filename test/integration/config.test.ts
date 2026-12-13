@@ -108,12 +108,12 @@ describe("an agent's config options as session settings against a scratch daemon
     expect(config?.values).toMatchObject({ "acp.tone": "medium" });
   });
 
-  it("refuses unknown settings, bad values and replacing them all", async () => {
+  it("ignores settings it does not own, and refuses bad values and replacing them all", async () => {
     const { uri } = await prompted("fake-config");
     await configOf(uri);
-    expect(await change(uri, { "acp.nope": "x" })).toMatch(/unknown setting/);
+    expect(await change(uri, { "acp.nope": "x" })).toBeUndefined();
     expect(await change(uri, { "acp.tone": "extreme" })).toMatch(/not a valid value/);
-    expect(await change(uri, { tone: "high" })).toMatch(/unknown setting/);
+    expect(await change(uri, { sensitiveEditLocations: [{ path: ".github/agents", isDirectory: true }], "acp.tone": "high" })).toBeUndefined();
     const { clientSeq } = ahp.session.client.dispatch(uri, act({ type: "session/configChanged", config: { "acp.tone": "low" }, replace: true }));
     expect((await ahp.session.waitFor((e) => e.origin?.clientSeq === clientSeq, 8000)).rejectionReason).toMatch(/one at a time/);
   });

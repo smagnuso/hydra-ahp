@@ -757,8 +757,9 @@ export class SessionBridge implements SessionListener {
     for (const [property, value] of Object.entries(bag(body.config))) {
       const schema = config.schema.properties[property];
       const optionId = optionIdOf(property);
+      // VS Code sends its own settings (sensitiveEditLocations, ...) with ours; they are not this host's to refuse.
       if (!schema || optionId === undefined) {
-        return refuse(`unknown setting ${property}`);
+        continue;
       }
       if (!schema.sessionMutable) {
         return refuse(`${property} cannot be changed`);
