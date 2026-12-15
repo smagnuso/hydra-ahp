@@ -223,6 +223,14 @@ function contentText(blocks: Json[]): string {
     .join("\n");
 }
 
+function callContent(call: Call): Json[] {
+  const output = outputText(call.terminalOutput);
+  if (output === undefined || call.content.some((block) => block.type === "text")) {
+    return call.content;
+  }
+  return [...call.content, { type: "text", text: output }];
+}
+
 // opencode keeps its plan with a todowrite tool rather than ACP plan updates (some sessions send both): the list is in
 // rawInput.todos while it runs and rawOutput.metadata.todos once it completes, in the plan entry shape.
 function todosOf(update: Json): Json[] | undefined {
@@ -844,14 +852,14 @@ export class ChatMapper {
       type: "chat/toolCallContentChanged",
       turnId: turn.id,
       toolCallId: call.id,
-      content: call.content,
+      content: callContent(call),
       ...this.callMeta(call),
     };
   }
 
   private toolComplete(turn: TurnContext, call: Call, rawOutput?: unknown): Json {
     const success = call.status === "completed";
-    let content = call.content;
+    let content = callContent(call);
     if (content.length === 0) {
       const output = outputText(rawOutput);
       content = output === undefined ? [] : [{ type: "text", text: output }];
@@ -908,6 +916,15 @@ export class ChatMapper {
     if (blocks.length > 0) {
       call.content = blocks;
     }
+    const meta = bag(update._meta);
+    const terminalBlock = Array.isArray(update.content) ? update.content.map(bag).find((block) => block.type === "terminal") : undefined;
+    call.terminalId = text(terminalBlock?.terminalId) ?? text(bag(meta.terminal_info).terminal_id) ?? call.terminalId;
+    const output = bag(meta.terminal_output);
+    const chunk = output.terminal_id === (call.terminalId ?? call.id) ? text(output.data) : undefined;
+    if (chunk) {
+      const previous = call.terminalOutput ?? "";
+      call.terminalOutput = previous + chunk.slice(0, MAX_OUTPUT_CHARS + 1 - previous.length);
+    }
     const terminal = call.status !== undefined && TERMINAL_STATUSES.has(call.status);
     let readied = false;
     if (this.mayReady(call) && (!call.readied || arrived !== undefined)) {
@@ -917,7 +934,7 @@ export class ChatMapper {
     if (terminal) {
       call.endedAt = at;
       actions.push(this.toolComplete(turn, call, update.rawOutput));
-    } else if (call.readied && call.content.length > 0 && (blocks.length > 0 || readied)) {
+    } else if (call.readied && callContent(call).length > 0 && (blocks.length > 0 || !!chunk || readied)) {
       actions.push(this.toolContent(turn, call));
     }
     return actions;

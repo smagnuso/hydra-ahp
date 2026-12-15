@@ -82,6 +82,82 @@ describe("chat mapping", () => {
     expect(part.toolCall).toMatchObject({ status: "completed", success: false, error: { message: "boom" } });
   });
 
+  it("streams terminal metadata chunks and retains them when the tool completes", () => {
+    const folded = foldRecorded([
+      prompt(),
+      call({ kind: "execute", status: "pending", content: [{ type: "terminal", terminalId: "term1" }] }),
+      change({ _meta: { terminal_output: { terminal_id: "term1", data: "hello " } } }),
+      change({ status: "in_progress" }),
+      change({ _meta: { terminal_output: { terminal_id: "term1", data: "world\n" } } }),
+      change({ status: "completed", _meta: { terminal_exit: { terminal_id: "term1", exit_code: 0 } } }),
+    ]);
+    const content = folded.actions.filter((action) => action.type === "chat/toolCallContentChanged");
+    expect(content.map((action) => action.content)).toEqual([
+      [{ type: "text", text: "hello " }],
+      [{ type: "text", text: "hello world\n" }],
+    ]);
+    expect(folded.state.activeTurn!.responseParts[0]).toMatchObject({
+      toolCall: { status: "completed", success: true, content: [{ type: "text", text: "hello world\n" }] },
+    });
+    expect(folded.ignored).toEqual([]);
+  });
+
+  it("includes terminal output delivered with a failed completion in its error", () => {
+    const folded = foldRecorded([
+      prompt(),
+      call({ kind: "execute", status: "in_progress", _meta: { terminal_info: { terminal_id: "term1" } } }),
+      change({ status: "failed", _meta: { terminal_output: { terminal_id: "term1", data: "boom" } } }),
+    ]);
+    expect(folded.state.activeTurn!.responseParts[0]).toMatchObject({
+      toolCall: { success: false, error: { message: "boom" }, content: [{ type: "text", text: "boom" }] },
+    });
+    expect(folded.ignored).toEqual([]);
+  });
+
+  it("does not duplicate ordinary text content when terminal metadata is also supplied", () => {
+    const folded = foldRecorded([
+      prompt(),
+      call({ kind: "execute", status: "in_progress" }),
+      change({
+        status: "completed",
+        content: [{ type: "content", content: { type: "text", text: "ordinary output" } }],
+        _meta: { terminal_output: { terminal_id: "c1", data: "ordinary output" } },
+      }),
+    ]);
+    expect(folded.state.activeTurn!.responseParts[0]).toMatchObject({
+      toolCall: { content: [{ type: "text", text: "ordinary output" }] },
+    });
+  });
+
+  it("bounds accumulated terminal output and marks truncation", () => {
+    const folded = foldRecorded([
+      prompt(),
+      call({ kind: "execute", status: "in_progress" }),
+      change({ _meta: { terminal_output: { terminal_id: "c1", data: "a".repeat(15_000) } } }),
+      change({ _meta: { terminal_output: { terminal_id: "c1", data: "b".repeat(15_000) } } }),
+      change({ status: "completed", _meta: { terminal_output: { terminal_id: "c1", data: "ignored" } } }),
+    ]);
+    expect(folded.state.activeTurn!.responseParts[0]).toMatchObject({
+      toolCall: { content: [{ type: "text", text: `${"a".repeat(15_000)}${"b".repeat(5_000)}\n[truncated]` }] },
+    });
+    expect(folded.ignored).toEqual([]);
+  });
+
+  it("ignores empty, malformed and unrelated terminal output", () => {
+    const folded = foldRecorded([
+      prompt(),
+      call({ kind: "execute", status: "in_progress" }),
+      change({ _meta: { terminal_output: { terminal_id: "other", data: "wrong call" } } }),
+      change({ _meta: { terminal_output: { terminal_id: "c1", data: 123 } } }),
+      change({ _meta: { terminal_output: { terminal_id: "c1", data: "" } } }),
+      change({ status: "completed", rawOutput: "fallback" }),
+    ]);
+    expect(folded.actions.filter((action) => action.type === "chat/toolCallContentChanged")).toEqual([]);
+    expect(folded.state.activeTurn!.responseParts[0]).toMatchObject({
+      toolCall: { content: [{ type: "text", text: "fallback" }] },
+    });
+  });
+
   it("keeps one plan call per turn and completes it at the turn end", () => {
     const plan = (status: string) => frame({ sessionUpdate: "plan", entries: [{ content: "step", priority: "high", status }] });
     const folded = foldRecorded([prompt("m9"), plan("pending"), plan("in_progress"), done()]);

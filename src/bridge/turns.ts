@@ -20,6 +20,8 @@ export interface Call {
   startedAt?: number;
   endedAt?: number;
   content: Json[];
+  terminalOutput?: string;
+  terminalId?: string;
 }
 
 export interface PartRef {
