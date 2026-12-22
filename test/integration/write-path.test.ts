@@ -71,6 +71,22 @@ describe("write path against a scratch daemon", () => {
   const finished = (view: ChatView, turnId: string): Promise<ChatState> =>
     view.until(`turn ${turnId} finished`, (chat) => (chat.activeTurn === undefined && chat.turns.some((turn) => turn.id === turnId) ? chat : undefined));
 
+  it("hands the agent instructions for /automate, and keeps what was typed", async (context) => {
+    // A daemon built before schedules has nothing for /automate to create.
+    if (!(await daemon.admin.listSchedules().then(() => true, () => false))) {
+      context.skip();
+    }
+    const view = await open();
+    await view.startTurn("automate", "/automate say hello at 9am");
+    const chat = await finished(view, "automate");
+    expect(chat.turns.at(-1)?.message.text).toBe("/automate say hello at 9am");
+    expect((await driver.agentLog(view.id)).find((line) => line.startsWith("prompt:Create"))).toContain("Create an automation: say hello at 9am");
+    const response = await fetch(`http://127.0.0.1:${daemon.port}/v1/sessions/${view.id}/history`, {
+      headers: { authorization: `Bearer ${daemon.adminToken()}` },
+    });
+    expect(await response.text()).toContain('"shown":"/automate say hello at 9am"');
+  });
+
   it("prompts from AHP while another Hydra client watches", async () => {
     const view = await open();
     const from = driver.updates.length;

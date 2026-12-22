@@ -11,6 +11,7 @@ import { logger } from "../util/log.js";
 import { sideChatOrigin, type Catalog } from "./catalog.js";
 import { ChatMapper, withModel, type Frame } from "./mapping.js";
 import { localizeAttachments } from "./attachments.js";
+import { expandAutomate } from "./automate.js";
 import { UnsupportedContent, chooseOption, confirmationOptions, imageSupport, isApproval, promptCapabilities, toAcpPrompt } from "./prompt.js";
 import { modelConfigOf, optionIdOf, optionOfModelKey, parseConfigOptions, type ConfigOption } from "./config.js";
 import { emptyChat, frameFromEntry, oldestSeq, reduceChat, turnsFromFrames } from "./replay.js";
@@ -141,6 +142,8 @@ export interface BridgeDeps {
   permissionDelayMs?: number;
   edits?: EditContentStore;
   attachments?: AttachmentStore;
+  // Whether this daemon has schedules, which /automate needs.
+  schedules?: () => boolean;
 }
 
 const action = (value: Json) => value as never;
@@ -1134,7 +1137,8 @@ export class SessionBridge implements SessionListener {
               read: async (uri) => bag(await core.requestClient(clientId, "resourceRead", { channel: "ahp-root://", uri, encoding: "base64" })) as never,
             })
           : content;
-      return toAcpPrompt(message, promptCapabilities(this.meta));
+      const prompt = toAcpPrompt(message, promptCapabilities(this.meta));
+      return this.deps.schedules?.() ? expandAutomate(prompt) : prompt;
     } catch (err) {
       if (err instanceof UnsupportedContent) {
         return err.message;

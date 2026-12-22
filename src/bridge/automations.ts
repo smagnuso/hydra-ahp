@@ -256,6 +256,11 @@ export class Automations {
     return schedule.owner.kind === "extension" && schedule.owner.name === this.options.extensionName;
   }
 
+  // A schedule an agent made was made for the user, who may change it from here.
+  private manages(schedule: Schedule): boolean {
+    return this.owns(schedule) || schedule.owner.kind === "session";
+  }
+
   private defaultProvider(): string | undefined {
     return this.options.catalog.agents()[0]?.provider;
   }
@@ -303,7 +308,7 @@ export class Automations {
 
   private definitionOf(schedule: Schedule): AutomationDefinition {
     const owner = schedule.owner;
-    const label = this.owns(schedule) || owner.kind === "user" ? undefined : owner.kind === "session" ? "agent" : owner.name;
+    const label = this.owns(schedule) || owner.kind === "user" || owner.kind === "session" ? undefined : owner.name;
     const conditions: Array<Record<string, unknown>> = [];
     const triggers: Array<Record<string, unknown>> = [];
     for (const trigger of schedule.triggers) {
@@ -337,7 +342,7 @@ export class Automations {
   }
 
   private entryOf(schedule: Schedule): AutomationEntry {
-    const operations = !this.owns(schedule) ? ["run"] : "new" in schedule.target ? ["update", "remove", "run"] : ["remove", "run"];
+    const operations = !this.manages(schedule) ? ["run"] : "new" in schedule.target ? ["update", "remove", "run"] : ["remove", "run"];
     return {
       resource: resourceOf(schedule),
       definition: this.definitionOf(schedule),
@@ -586,7 +591,7 @@ export class Automations {
       throw new Invalid("the run is not in progress");
     }
     const schedule = this.schedules.find((candidate) => candidate.id === parsed.scheduleId) as Schedule;
-    if (!this.owns(schedule)) {
+    if (!this.manages(schedule)) {
       throw new Invalid("only the schedule's owner can cancel its run");
     }
     await this.options.rest.cancelScheduleRun(parsed.scheduleId, parsed.runId);

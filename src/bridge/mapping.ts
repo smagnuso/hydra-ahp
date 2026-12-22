@@ -1,4 +1,5 @@
 import { isAbsolute } from "node:path";
+import { shownText } from "./automate.js";
 import {
   HYDRA_META,
   bag,
@@ -55,9 +56,13 @@ function promptText(prompt: unknown): string {
   for (const block of prompt) {
     const entry = bag(block);
     switch (entry.type) {
-      case "text":
-        lines.push(text(entry.text) ?? "");
+      case "text": {
+        const shown = shownText(entry);
+        if (shown !== undefined) {
+          lines.push(shown);
+        }
         break;
+      }
       case "resource_link":
         lines.push(text(entry.uri) ?? text(entry.name) ?? "");
         break;

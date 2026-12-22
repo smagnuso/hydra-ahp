@@ -221,6 +221,7 @@ export class HydraBackend implements Backend {
         permissionDelayMs: this.permissionDelayMs,
         edits: this.edits,
         ...(this.attachments ? { attachments: this.attachments } : {}),
+        schedules: () => this.scheduled?.capabilities !== undefined,
       });
       this.bridges.set(hydraId, bridge);
     }

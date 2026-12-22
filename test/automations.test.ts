@@ -75,10 +75,11 @@ describe("automations", () => {
       hydra.schedules = [
         SCHEDULE({ id: "mine", owner: OURS, target: { new: { agentId: "fake", model: "m1", config: { effort: "high", sandbox: "on" } } } }),
         SCHEDULE({ id: "pinned", owner: OURS, target: { sessionId: "h1" } }),
+        SCHEDULE({ id: "agents", title: "Standup", owner: { kind: "session", sessionId: "h1" }, target: { new: {} } }),
         SCHEDULE({ id: "theirs", owner: { kind: "extension", name: "summarizer" }, disableAfterRuns: 3, runCount: 1 }),
       ];
     });
-    const [mine, pinned, theirs] = await entries(session);
+    const [mine, pinned, agents, theirs] = await entries(session);
     expect(mine?.operations).toEqual(["update", "remove", "run"]);
     expect(mine?.definition.session).toEqual({
       provider: "fake",
@@ -86,6 +87,8 @@ describe("automations", () => {
       config: { "acp.sandbox": "on" },
     });
     expect(pinned?.operations).toEqual(["remove", "run"]);
+    expect(agents?.operations).toEqual(["update", "remove", "run"]);
+    expect(agents?.definition.title).toBe("Standup");
     expect(theirs?.operations).toEqual(["run"]);
     expect(theirs?.definition.title).toBe("Nightly (summarizer)");
     expect(theirs?.definition.disableConditions).toEqual([{ kind: "afterRuns", max: 3 }]);
