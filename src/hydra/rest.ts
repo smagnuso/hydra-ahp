@@ -30,6 +30,8 @@ export interface HydraSessionEntry {
   unread?: boolean;
   lastTurnEndedAt?: number;
   importedFromMachine?: string;
+  // The schedule run that created the session.
+  scheduledBy?: { scheduleId: string; runId: string };
   upstreamSessionId?: string;
   parentSessionId?: string;
   [key: string]: unknown;
@@ -69,6 +71,54 @@ export interface HistoryPage {
 export interface SystemInfo {
   machine?: string;
   hydraVersion?: string;
+}
+
+export type ScheduleOwner =
+  | { kind: "user" }
+  | { kind: "extension" | "transformer"; name: string }
+  | { kind: "session"; sessionId: string };
+
+export type ScheduleTarget =
+  | { sessionId: string }
+  | { new: { agentId?: string; cwd?: string; model?: string; config?: Record<string, string> } };
+
+export type ScheduleTrigger = { id?: string; misfire?: "runOnce" | "skip"; nextRunAt?: string } & (
+  | { kind: "cron"; expression: string; timeZone: string }
+  | { kind: "at"; time: string }
+);
+
+export interface ScheduleRun {
+  id: string;
+  origin: "trigger" | "manual";
+  status: "pending" | "running" | "completed" | "failed" | "cancelled";
+  triggerId?: string;
+  scheduledFor?: string;
+  catchUp?: boolean;
+  sessionId?: string;
+  createdAt: string;
+  startedAt?: string;
+  completedAt?: string;
+  error?: string;
+}
+
+export interface Schedule {
+  id: string;
+  owner: ScheduleOwner;
+  title: string;
+  prompt: string;
+  target: ScheduleTarget;
+  triggers: ScheduleTrigger[];
+  enabled: boolean;
+  disableAfterRuns?: number;
+  disableAfterDate?: string;
+  runCount: number;
+  suspended?: string;
+  waitingOn?: string;
+  nextRunAt?: string;
+  _meta?: Record<string, unknown>;
+  createdAt: string;
+  updatedAt: string;
+  runs: ScheduleRun[];
 }
 
 export class HydraRest {
@@ -176,6 +226,38 @@ export class HydraRest {
 
   patchSession(id: string, body: { title?: string; read?: boolean }): Promise<unknown> {
     return this.request("PATCH", `/v1/sessions/${encodeURIComponent(id)}`, body);
+  }
+
+  listSchedules(): Promise<{ schedules: Schedule[] }> {
+    return this.request("GET", "/v1/schedules");
+  }
+
+  // Opens GET /v1/schedules/stream, whatever its status.
+  streamSchedules(signal: AbortSignal): Promise<Response> {
+    return fetch(`${this.baseUrl}/v1/schedules/stream`, {
+      headers: { Authorization: `Bearer ${this.token}`, Accept: "text/event-stream" },
+      signal,
+    });
+  }
+
+  createSchedule(body: Record<string, unknown>): Promise<Schedule> {
+    return this.request("POST", "/v1/schedules", body);
+  }
+
+  patchSchedule(id: string, body: Record<string, unknown>): Promise<Schedule> {
+    return this.request("PATCH", `/v1/schedules/${encodeURIComponent(id)}`, body);
+  }
+
+  deleteSchedule(id: string): Promise<void> {
+    return this.request("DELETE", `/v1/schedules/${encodeURIComponent(id)}`);
+  }
+
+  runSchedule(id: string, idempotencyKey: string): Promise<{ runId: string; sessionId?: string }> {
+    return this.request("POST", `/v1/schedules/${encodeURIComponent(id)}/run`, { idempotencyKey });
+  }
+
+  cancelScheduleRun(id: string, runId: string): Promise<unknown> {
+    return this.request("POST", `/v1/schedules/${encodeURIComponent(id)}/runs/${encodeURIComponent(runId)}/cancel`);
   }
 
   agents(): Promise<{ agents: HydraAgent[] }> {

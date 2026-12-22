@@ -1,5 +1,6 @@
 import type {
   ActionOrigin,
+  AutomationCapabilities,
   Implementation,
   ListSessionsParams,
   ListSessionsResult,
@@ -28,6 +29,8 @@ export interface Backend {
   serverInfo?: Implementation;
   defaultDirectory?: string;
   completionTriggerCharacters?: string[];
+  // Read at every initialize; absent means there is no automation catalogue.
+  automations?: AutomationCapabilities;
 
   start(core: ProtocolCore): void | Promise<void>;
 

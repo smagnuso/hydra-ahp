@@ -22,7 +22,10 @@ a session nobody added chats to is a group of one. Hydra sessions share an AHP
 session when `extension_state` stamps them with the same `ahpUri`. Terminals
 are served to `full` tokens only. Changesets are session (agent-edited files
 against the session's starting commit) and uncommitted (against `HEAD`), read
-only. No automations, customizations or non-loopback access.
+only. Hydra schedules are served as AHP automations (`bridge/automations.ts`):
+every schedule is listed, only those this extension owns can be changed, and a
+daemon without `/v1/schedules` gets no automation capability. No customizations
+or non-loopback access.
 
 ## How it fits into Hydra
 

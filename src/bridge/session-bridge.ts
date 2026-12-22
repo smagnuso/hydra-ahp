@@ -364,7 +364,10 @@ export class SessionBridge implements SessionListener {
     if (!summary) {
       throw new RpcError(SESSION_NOT_FOUND, "Session not found");
     }
-    core.createChannel(sessionUri, summaryToSessionState(summary, "ready", catalog.configStateFor(sessionUri), catalog.changesetsOf(sessionUri)));
+    core.createChannel(sessionUri, {
+        ...summaryToSessionState(summary, "ready", catalog.configStateFor(sessionUri), catalog.changesetsOf(sessionUri)),
+        ...catalog.originFieldOf(sessionUri),
+      });
   }
 
   private async doAttach(forceLive: boolean): Promise<void> {

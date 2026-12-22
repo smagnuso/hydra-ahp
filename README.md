@@ -228,6 +228,27 @@ Federated and remote sessions get none, since their files are elsewhere. Session
 Changes needs a hydra that reports when each session was created; on an older
 one every edited file shows as new.
 
+### Automations
+
+Hydra's schedules (`hydra schedule list`) show up as automations, whoever made
+them, with the owner in the title when it is an extension or an agent. This needs
+a daemon that has schedules; without one no automation catalogue is offered.
+
+| Schedule | What you can do in the client |
+| --- | --- |
+| Made here | edit, delete, run now, cancel its run |
+| Made here, aimed at an existing session | delete, run now |
+| Made by you elsewhere, an extension or an agent | run now |
+
+- A schedule made here belongs to this extension, so it does not fire while the
+  extension is stopped.
+- A pending one-time schedule reads as a cron expression for that date, allowed
+  to run once. One more than a year away shows no trigger.
+- A run links to its session unless that session is ancillary or deleted.
+- Changes made elsewhere appear as they happen.
+- Event triggers, custom agents, customizations, attachments and worktrees are
+  refused.
+
 ## How it works
 
 ```
@@ -354,13 +375,14 @@ a fake agent, and never touch `~/.hydra-acp`.
 
 Experimental. Covers session listing, live transcripts, prompting, steering,
 queued messages, cancel, permissions, settings and model pickers, read and
-archive marks, several chats per session (forks and side chats), file reads and
+archive marks, several chats per session (forks and side chats), schedules as
+automations, file reads and
 `@` completions, terminals, session and uncommitted changesets, and form elicitation (an agent's structured
 questions, such as Claude's AskUserQuestion, arrive as `chat/inputRequested`
 and are answered with `chat/inputCompleted`; a form AHP cannot express is left
 to the other clients). Out of
 scope: per-turn and branch changesets, changeset review and operations,
-automations, customizations, file watches, URL-mode elicitation, moving chats between sessions, and creating
+automation event triggers, customizations, file watches, URL-mode elicitation, moving chats between sessions, and creating
 sessions on federated remotes (existing federated sessions are listed and
 driven).
 

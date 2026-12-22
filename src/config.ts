@@ -12,6 +12,7 @@ export interface Config {
   daemonUrl: string;
   wsUrl: string;
   token: string;
+  extensionName: string;
   home: string;
   host: string;
   hostExplicit: boolean;
@@ -138,6 +139,8 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     daemonUrl,
     wsUrl,
     token,
+    // Hydra names each extension it runs, and records that name as the owner of what the extension creates.
+    extensionName: env.HYDRA_ACP_EXTENSION_NAME || "ahp",
     home: hydraHome(env),
     host: env.HYDRA_AHP_HOST || "127.0.0.1",
     hostExplicit: Boolean(env.HYDRA_AHP_HOST),

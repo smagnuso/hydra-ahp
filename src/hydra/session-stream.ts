@@ -25,17 +25,19 @@ export function drainSseData(buffer: string): { payloads: string[]; rest: string
 
 const BACKOFF_MS = [1_000, 2_000, 5_000, 15_000];
 
-export interface SessionStreamOptions {
-  // Opens GET /v1/sessions/stream, resuming from `since` when given.
+export interface StreamOptions<Frame> {
+  // Opens the stream, resuming from `since` when given.
   open: (since: number | undefined, signal: AbortSignal) => Promise<Response>;
   signal: AbortSignal;
   // Cursor of a list already in hand; without it the first frame is the whole list.
   initialCursor?: number;
-  onFrame: (frame: SessionPage) => void;
+  onFrame: (frame: Frame) => void;
   // The connection dropped; the caller can go back to polling for the gap.
   onDisconnect?: () => void;
   sleep?: (ms: number, signal: AbortSignal) => Promise<void>;
 }
+
+export type SessionStreamOptions = StreamOptions<SessionPage>;
 
 function sleepUnlessAborted(ms: number, signal: AbortSignal): Promise<void> {
   return new Promise((resolve) => {
@@ -66,7 +68,11 @@ function toPage(raw: unknown): SessionPage {
 // Holds the stream open, resuming from the last cursor after a drop. Resolves
 // "unsupported" when the daemon has no such route (an older one), so the
 // caller keeps polling, and "aborted" once the signal fires. Never rejects.
-export async function runSessionStream(opts: SessionStreamOptions): Promise<"unsupported" | "aborted"> {
+export async function runStream<Frame>(
+  opts: StreamOptions<Frame>,
+  parse: (raw: unknown) => Frame,
+  cursorOf: (frame: Frame) => number | undefined = () => undefined,
+): Promise<"unsupported" | "aborted"> {
   const sleep = opts.sleep ?? sleepUnlessAborted;
   let cursor = opts.initialCursor;
   let failures = 0;
@@ -91,15 +97,13 @@ export async function runSessionStream(opts: SessionStreamOptions): Promise<"uns
         const drained = drainSseData(buffer);
         buffer = drained.rest;
         for (const payload of drained.payloads) {
-          let frame: SessionPage;
+          let frame: Frame;
           try {
-            frame = toPage(JSON.parse(payload));
+            frame = parse(JSON.parse(payload));
           } catch {
             continue;
           }
-          if (typeof frame.cursor === "number") {
-            cursor = frame.cursor;
-          }
+          cursor = cursorOf(frame) ?? cursor;
           failures = 0;
           opts.onFrame(frame);
         }
@@ -116,4 +120,8 @@ export async function runSessionStream(opts: SessionStreamOptions): Promise<"uns
     await sleep(wait, opts.signal);
   }
   return "aborted";
+}
+
+export function runSessionStream(opts: SessionStreamOptions): Promise<"unsupported" | "aborted"> {
+  return runStream(opts, toPage, (frame) => frame.cursor);
 }

@@ -1,4 +1,6 @@
 import {
+  automationReducer,
+  automationRunReducer,
   changesetReducer,
   chatReducer,
   resourceWatchReducer,
@@ -7,6 +9,8 @@ import {
   terminalReducer,
   type ActionEnvelope,
   type ActionOrigin,
+  type AutomationRunState,
+  type AutomationState,
   type ChangesetState,
   type ChatState,
   type ResourceWatchState,
@@ -19,9 +23,26 @@ import {
 
 export const ROOT_URI = "ahp-root://";
 
-export type ChannelKind = "root" | "session" | "chat" | "terminal" | "changeset" | "resourceWatch";
+export const AUTOMATIONS_URI = "ahp-automations://";
+export const AUTOMATION_PREFIX = "ahp-automation:/";
+export const AUTOMATION_RUN_PREFIX = "ahp-automation-run:/";
 
-export type ChannelState = RootState | SessionState | ChatState | TerminalState | ChangesetState | ResourceWatchState;
+// VS Code re-serializes URIs, which drops the empty authority from the catalogue's.
+export function canonicalChannel(uri: string): string {
+  return uri === "ahp-automations:" ? AUTOMATIONS_URI : uri;
+}
+
+export type ChannelKind = "root" | "session" | "chat" | "terminal" | "changeset" | "resourceWatch" | "automations" | "automationRun";
+
+export type ChannelState =
+  | RootState
+  | SessionState
+  | ChatState
+  | TerminalState
+  | ChangesetState
+  | ResourceWatchState
+  | AutomationState
+  | AutomationRunState;
 
 // Clients pick terminal URIs too; the spec uses ahp-terminal: and VS Code agenthost-terminal:.
 const TERMINAL_URI = /^[a-z][a-z0-9+.-]*terminal:\/[^/]+$/i;
@@ -38,14 +59,14 @@ export function isResourceWatchUri(uri: string): boolean {
 }
 
 // Clients that create a session pick its URI, usually "<provider>:/<id>", so any such shape is a session channel.
-const SESSION_URI = /^(?!ahp-chat:|ahp-root:|ahp-resource-watch:|[a-z0-9+.-]*terminal:)[a-z][a-z0-9+.-]*:\/[^/]+$/i;
+const SESSION_URI = /^(?!ahp-chat:|ahp-root:|ahp-resource-watch:|ahp-automation[a-z-]*:|[a-z0-9+.-]*terminal:)[a-z][a-z0-9+.-]*:\/[^/]+$/i;
 
 export function isSessionChannelUri(uri: string): boolean {
   return SESSION_URI.test(uri);
 }
 
 // A session's changesets hang off its URI, as VS Code's own host addresses them: "<session>/changeset/<id>".
-const CHANGESET_URI = /^(?!ahp-chat:|ahp-root:|ahp-resource-watch:|[a-z0-9+.-]*terminal:)[a-z][a-z0-9+.-]*:\/[^/]+\/changeset\/(?:turn\/)?[^/]+$/i;
+const CHANGESET_URI = /^(?!ahp-chat:|ahp-root:|ahp-resource-watch:|ahp-automation[a-z-]*:|[a-z0-9+.-]*terminal:)[a-z][a-z0-9+.-]*:\/[^/]+\/changeset\/(?:turn\/)?[^/]+$/i;
 
 export function isChangesetChannelUri(uri: string): boolean {
   return CHANGESET_URI.test(uri);
@@ -54,6 +75,12 @@ export function isChangesetChannelUri(uri: string): boolean {
 export function channelKind(uri: string): ChannelKind | undefined {
   if (uri === ROOT_URI) {
     return "root";
+  }
+  if (uri === AUTOMATIONS_URI) {
+    return "automations";
+  }
+  if (uri.startsWith(AUTOMATION_RUN_PREFIX)) {
+    return "automationRun";
   }
   if (uri.startsWith("ahp-chat:")) {
     return "chat";
@@ -108,6 +135,10 @@ function reduce(kind: ChannelKind, state: ChannelState, action: StateAction): Ch
       return terminalReducer(state as TerminalState, action as Parameters<typeof terminalReducer>[1]);
     case "changeset":
       return changesetReducer(state as ChangesetState, action as Parameters<typeof changesetReducer>[1]);
+    case "automations":
+      return automationReducer(state as AutomationState, action as Parameters<typeof automationReducer>[1]);
+    case "automationRun":
+      return automationRunReducer(state as AutomationRunState, action as Parameters<typeof automationRunReducer>[1]);
     case "resourceWatch":
       return resourceWatchReducer(state as ResourceWatchState, action as Parameters<typeof resourceWatchReducer>[1]);
   }

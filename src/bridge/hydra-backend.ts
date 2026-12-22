@@ -1,6 +1,8 @@
 import { homedir } from "node:os";
+import type { Automations } from "./automations.js";
 import { EditContentStore, isEditContentUri } from "./edit-content.js";
 import type {
+  AutomationCapabilities,
   ChatState,
   ListSessionsParams,
   ListSessionsResult,
@@ -16,7 +18,7 @@ import type { FileService } from "../files/service.js";
 import type { TerminalService } from "../terminals/service.js";
 import { ResourceWatchService } from "../files/watch.js";
 import type { ChangesetService, TurnFileEdit } from "../changesets/service.js";
-import { isChangesetChannelUri, isResourceWatchUri, isTerminalUri } from "../protocol/channels.js";
+import { channelKind, isChangesetChannelUri, isResourceWatchUri, isTerminalUri } from "../protocol/channels.js";
 import { HydraHttpError, type HydraRest, type HydraSessionEntry } from "../hydra/rest.js";
 import type { HydraSessions } from "../hydra/sessions.js";
 import { logger } from "../util/log.js";
@@ -80,6 +82,7 @@ export interface HydraBackendOptions {
   watches?: ResourceWatchService;
   permissionDelayMs?: number;
   attachments?: AttachmentStore;
+  automations?: Automations;
 }
 
 // Every file edit the turn's tool calls completed, in order.
@@ -132,6 +135,7 @@ export class HydraBackend implements Backend {
   private readonly edits = new EditContentStore();
   private readonly permissionDelayMs: number;
   private readonly attachments: AttachmentStore | undefined;
+  private readonly scheduled: Automations | undefined;
 
   constructor(options: HydraBackendOptions) {
     this.catalog = options.catalog;
@@ -146,7 +150,12 @@ export class HydraBackend implements Backend {
       new ResourceWatchService({ files: options.files, ...(options.changesets ? { onActivity: (path) => options.changesets?.nudgePath(path) } : {}) });
     this.permissionDelayMs = options.permissionDelayMs ?? 0;
     this.attachments = options.attachments;
+    this.scheduled = options.automations;
     this.serverInfo = { name: "hydra-ahp", version: options.version };
+  }
+
+  get automations(): AutomationCapabilities | undefined {
+    return this.scheduled?.capabilities;
   }
 
   async start(core: ProtocolCore): Promise<void> {
@@ -165,6 +174,8 @@ export class HydraBackend implements Backend {
       }
     });
     await this.catalog.start(core);
+    await this.scheduled?.start(core);
+    this.catalog.originLookup = (hydraId) => this.scheduled?.sessionOrigin(hydraId);
     setInterval(() => this.sweepDrafts(), DRAFT_SWEEP_MS).unref();
   }
 
@@ -182,6 +193,7 @@ export class HydraBackend implements Backend {
 
   async stop(): Promise<void> {
     this.catalog.stop();
+    this.scheduled?.stop();
     this.terminals?.stop();
     this.changesets?.stop();
     this.watches.stop();
@@ -313,6 +325,15 @@ export class HydraBackend implements Backend {
 
   // A session channel is a view of the catalog row; the chat channel is built by the bridge from Hydra's history.
   async attach(uri: string): Promise<void> {
+    const kind = channelKind(uri);
+    if (kind === "automations") {
+      await this.scheduled?.refresh();
+      return;
+    }
+    if (kind === "automationRun") {
+      await this.scheduled?.attachRun(uri);
+      return;
+    }
     if (isTerminalUri(uri)) {
       this.terminals?.attachGone(uri);
       return;
@@ -351,11 +372,20 @@ export class HydraBackend implements Backend {
     }
     const summary = this.catalog.summaryFor(uri);
     if (summary && !this.core.store.has(uri)) {
-      this.core.createChannel(uri, summaryToSessionState(summary, "ready", this.catalog.configStateFor(uri), this.catalog.changesetsOf(uri)));
+      const state = summaryToSessionState(summary, "ready", this.catalog.configStateFor(uri), this.catalog.changesetsOf(uri));
+      this.core.createChannel(uri, { ...state, ...this.catalog.originFieldOf(uri) } as SessionState);
     }
   }
 
   async detach(uri: string): Promise<void> {
+    const kind = channelKind(uri);
+    if (kind === "automations") {
+      return;
+    }
+    if (kind === "automationRun") {
+      this.scheduled?.detachRun(uri);
+      return;
+    }
     if (isTerminalUri(uri)) {
       this.terminals?.detachGone(uri);
       return;
@@ -411,6 +441,10 @@ export class HydraBackend implements Backend {
     if (this.terminals && isTerminalUri(channel)) {
       return this.terminals.handleAction(channel, request.action as never);
     }
+    const kind = channelKind(channel);
+    if (this.scheduled && (kind === "automations" || kind === "automationRun")) {
+      return this.scheduled.handleAction(channel, request.action as never);
+    }
     if (!isChatUri(channel) && !isSessionUri(channel)) {
       return { accept: false, reason: "this host does not accept that action" };
     }
@@ -446,6 +480,9 @@ export class HydraBackend implements Backend {
       return this.terminals.handle(method, params, client);
     }
     const body = (params ?? {}) as Record<string, unknown>;
+    if (this.scheduled?.handles(method)) {
+      return this.scheduled.handleCommand(method, body);
+    }
     switch (method) {
       case "createSession":
         return this.createSession(body);

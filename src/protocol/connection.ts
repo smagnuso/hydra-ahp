@@ -10,6 +10,7 @@ import type { TokenInfo } from "../store/tokens.js";
 import { logger } from "../util/log.js";
 import type { ProtocolCore } from "./core.js";
 import type { ActionDecision } from "./backend.js";
+import { canonicalChannel } from "./channels.js";
 import { validateAction, withActiveTurn } from "./dispatch.js";
 import { SUPPORTED_VERSIONS, isActionAllowed, negotiate, shapeSummary } from "./negotiate.js";
 
@@ -93,6 +94,8 @@ export function bindConnection(core: ProtocolCore, peer: JsonRpcPeer, token: Tok
         ? { completionTriggerCharacters: core.backend.completionTriggerCharacters }
         : {}),
       ...(core.backend.defaultDirectory ? { defaultDirectory: core.backend.defaultDirectory } : {}),
+      // VS Code treats a host as out of date without the _meta mark: its word that the host runs schedules with no client attached.
+      ...(core.backend.automations ? { automations: core.backend.automations, _meta: { "vscode.autonomousAutomations": true } } : {}),
     };
     return result;
   });
@@ -104,7 +107,7 @@ export function bindConnection(core: ProtocolCore, peer: JsonRpcPeer, token: Tok
     if (typeof lastSeen !== "number" || !Number.isFinite(lastSeen)) {
       throw new RpcError(ErrorCodes.InvalidParams, "lastSeenServerSeq must be a number");
     }
-    const requested = stringList(params, "subscriptions", true);
+    const requested = stringList(params, "subscriptions", true).map(canonicalChannel);
     const version = core.recallVersion(clientId) ?? FALLBACK_VERSION;
     adopt(clientId, version);
 
@@ -158,7 +161,8 @@ export function bindConnection(core: ProtocolCore, peer: JsonRpcPeer, token: Tok
     return snapshots;
   }
 
-  async function subscribeOne(uri: string): Promise<Snapshot | undefined> {
+  async function subscribeOne(requested: string): Promise<Snapshot | undefined> {
+    const uri = canonicalChannel(requested);
     await core.ensureAttached(uri);
     if (connection.closed) {
       core.detachIfIdle(uri);
@@ -190,7 +194,7 @@ export function bindConnection(core: ProtocolCore, peer: JsonRpcPeer, token: Tok
 
   peer.onNotification("unsubscribe", (raw) => {
     const params = asObject(raw);
-    const channel = requireString(params, "channel");
+    const channel = canonicalChannel(requireString(params, "channel"));
     core.release(connection, channel);
   });
 
@@ -217,14 +221,15 @@ export function bindConnection(core: ProtocolCore, peer: JsonRpcPeer, token: Tok
     if (!connection.version || !connection.clientId || typeof raw !== "object" || raw === null) {
       return;
     }
-    const { channel, clientSeq, action } = raw as {
+    const { channel: named, clientSeq, action } = raw as {
       channel?: unknown;
       clientSeq?: unknown;
       action?: unknown;
     };
-    if (typeof channel !== "string" || typeof clientSeq !== "number" || typeof action !== "object" || !action) {
+    if (typeof named !== "string" || typeof clientSeq !== "number" || typeof action !== "object" || !action) {
       return;
     }
+    const channel = canonicalChannel(named);
     // A client may act on a channel it never subscribed to (answering a session's inputNeeded entry,
     // marking a listed session read), so open it for the action and let it close again.
     if (core.store.has(channel)) {

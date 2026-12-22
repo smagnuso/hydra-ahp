@@ -13,6 +13,7 @@ import { ConfigStore } from "./store/configs.js";
 import { ModelStore } from "./store/models.js";
 import { TokenRegistry } from "./store/tokens.js";
 import { FileService } from "./files/service.js";
+import { Automations } from "./bridge/automations.js";
 import { Catalog } from "./bridge/catalog.js";
 import { HydraBackend } from "./bridge/hydra-backend.js";
 import { COMMAND_SPEC, COMMAND_VERB, isWildcardHost, runTokenCommand, WILDCARD_WARNING } from "./commands/tokens.js";
@@ -113,7 +114,8 @@ export async function startApp(initial: Config, version: string): Promise<App> {
   });
   const attachments = new AttachmentStore(config.attachmentsPath);
   attachments.sweep(ATTACHMENT_MAX_AGE_MS);
-  const backend = new HydraBackend({ catalog, rest, extState, sessions, version, files, terminals, changesets, attachments, permissionDelayMs: config.permissionDelayMs });
+  const automations = new Automations({ rest, catalog, extensionName: config.extensionName });
+  const backend = new HydraBackend({ automations, catalog, rest, extState, sessions, version, files, terminals, changesets, attachments, permissionDelayMs: config.permissionDelayMs });
   const core = new ProtocolCore({ backend, detachGraceMs: DETACH_GRACE_MS });
   await core.start();
 

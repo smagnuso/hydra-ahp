@@ -71,6 +71,10 @@ const action = (value: Json) => value as never;
 
 // Mirrors Hydra's session list into the AHP root channel and answers listSessions from it.
 export class Catalog {
+  private inFlight: Promise<void> | undefined;
+  // Set by whatever knows that something other than a client started a session.
+  originLookup: ((hydraId: string) => SessionState["origin"]) | undefined;
+
   private core!: ProtocolCore;
   private readonly rest: HydraRest;
   private readonly extState: ExtensionState;
@@ -211,6 +215,13 @@ export class Catalog {
 
   onChange(listener: () => void): void {
     this.changeListeners.add(listener);
+  }
+
+  // The SessionState.origin of an AHP session, taken from its default chat's Hydra session.
+  originFieldOf(sessionUri: string): Pick<SessionState, "origin"> {
+    const lead = this.membersOf(sessionUri)[0];
+    const origin = lead ? this.originLookup?.(lead) : undefined;
+    return origin ? { origin } : {};
   }
 
   agents(): AgentInfo[] {
@@ -456,10 +467,21 @@ export class Catalog {
     return this.pendingChats.has(chat) || this.chatToId.has(chat);
   }
 
-  async poll(): Promise<void> {
+  // For something that names a session Hydra only just made: a poll already in flight may predate it.
+  async pollAgain(): Promise<void> {
+    await this.inFlight?.catch(() => undefined);
+    await this.poll();
+  }
+
+  poll(): Promise<void> {
     if (this.polling || this.stopped) {
-      return;
+      return Promise.resolve();
     }
+    this.inFlight = this.pollOnce();
+    return this.inFlight;
+  }
+
+  private async pollOnce(): Promise<void> {
     this.polling = true;
     try {
       const page = await this.rest.listSessions({

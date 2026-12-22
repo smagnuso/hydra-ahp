@@ -6,6 +6,7 @@ import type { ConfigStore } from "../../src/store/configs.js";
 import type { ModelOptionStore } from "../../src/store/model-options.js";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { Automations } from "../../src/bridge/automations.js";
 import { Catalog } from "../../src/bridge/catalog.js";
 import { HydraBackend } from "../../src/bridge/hydra-backend.js";
 import type { Frame } from "../../src/bridge/mapping.js";
@@ -13,7 +14,7 @@ import type { Json } from "../../src/bridge/turns.js";
 import { FileService } from "../../src/files/service.js";
 import { TerminalService } from "../../src/terminals/service.js";
 import type { ExtensionState } from "../../src/hydra/ext-state.js";
-import type { HistoryPage, HydraRest, HydraSessionEntry } from "../../src/hydra/rest.js";
+import { HydraHttpError, type HistoryPage, type HydraRest, type HydraSessionEntry, type Schedule } from "../../src/hydra/rest.js";
 import type { AttachOptions, AttachResult, HydraSessions, SessionListener, SteeringResult } from "../../src/hydra/sessions.js";
 import type { SettleHandler } from "../../src/rpc/peer.js";
 import { ProtocolCore } from "../../src/protocol/core.js";
@@ -54,6 +55,15 @@ export class FakeHydra {
   configOptions: unknown;
   readonly pageCalls: Array<{ beforeSeq: number; turns?: number }> = [];
   rows: HydraSessionEntry[] = [];
+  agents: Array<{ id: string; name: string }> = [];
+  // Undefined stands for a daemon too old to serve schedules.
+  schedules: Schedule[] | undefined;
+  private scheduleStream: ReadableStreamDefaultController<Uint8Array> | undefined;
+
+  // What the daemon's schedule stream would send after a change made elsewhere.
+  pushSchedules(removed: string[] = []): void {
+    this.scheduleStream?.enqueue(new TextEncoder().encode(`event: schedules\ndata: ${JSON.stringify({ schedules: this.schedules, removed })}\n\n`));
+  }
   // Every write the bridge sent, in order, and the prompts still waiting for their answer.
   readonly writes: WriteCall[] = [];
   readonly prompts: PromptCall[] = [];
@@ -127,7 +137,50 @@ export class FakeHydra {
 
   rest = {
     listSessions: async () => ({ sessions: this.rows, removed: [], cursor: 1 }),
-    agents: async () => ({ agents: [] }),
+    agents: async () => ({ agents: this.agents }),
+    listSchedules: async () => {
+      if (!this.schedules) {
+        throw new HydraHttpError(404, undefined, "GET /v1/schedules failed with 404");
+      }
+      return { schedules: structuredClone(this.schedules) };
+    },
+    streamSchedules: async (signal: AbortSignal) =>
+      new Response(
+        new ReadableStream<Uint8Array>({
+          start: (controller) => {
+            this.scheduleStream = controller;
+            signal.addEventListener("abort", () => controller.error(new Error("aborted")), { once: true });
+            this.pushSchedules();
+          },
+        }),
+      ),
+    createSchedule: async (body: Record<string, unknown>) => {
+      this.writes.push({ method: "POST schedule", id: "", params: body });
+      const made = SCHEDULE({ ...(body as Partial<Schedule>), id: `sched_${this.schedules?.length ?? 0}`, owner: { kind: "extension", name: "ahp" } });
+      this.schedules?.push(made);
+      return made;
+    },
+    patchSchedule: async (id: string, body: Record<string, unknown>) => {
+      this.writes.push({ method: "PATCH schedule", id, params: body });
+      const found = this.schedules?.find((schedule) => schedule.id === id) as Schedule;
+      Object.assign(found, body);
+      return found;
+    },
+    deleteSchedule: async (id: string) => {
+      this.writes.push({ method: "DELETE schedule", id });
+      this.schedules = this.schedules?.filter((schedule) => schedule.id !== id);
+    },
+    runSchedule: async (id: string, idempotencyKey: string) => {
+      this.writes.push({ method: "run schedule", id, params: idempotencyKey });
+      const found = this.schedules?.find((schedule) => schedule.id === id) as Schedule;
+      found.runs.push({ id: "run_1", origin: "manual", status: "running", sessionId: "h1", createdAt: found.createdAt, startedAt: found.createdAt });
+      return { runId: "run_1", sessionId: "h1" };
+    },
+    cancelScheduleRun: async (id: string, runId: string) => {
+      this.writes.push({ method: "cancel run", id, params: runId });
+      const run = this.schedules?.find((schedule) => schedule.id === id)?.runs.find((entry) => entry.id === runId);
+      Object.assign(run ?? {}, { status: "cancelled", completedAt: new Date().toISOString() });
+    },
     config: async () => ({}),
     sessionDiff: async (id: string) => (this.edited.get(id) ?? []).map((file) => typeof file === "string"
       ? { path: file, hunks: [{ oldText: "before\n", newText: "after\n" }] }
@@ -190,6 +243,21 @@ export const ROW = (overrides: Partial<HydraSessionEntry> = {}): HydraSessionEnt
   ...overrides,
 });
 
+export const SCHEDULE = (overrides: Partial<Schedule> = {}): Schedule => ({
+  id: "sched_a",
+  owner: { kind: "user" },
+  title: "Nightly",
+  prompt: "summarize",
+  target: { new: { agentId: "fake", cwd: "/tmp" } },
+  triggers: [{ id: "t1", kind: "cron", expression: "0 2 * * *", timeZone: "UTC" }],
+  enabled: true,
+  runCount: 0,
+  createdAt: "2026-10-05T00:00:00.000Z",
+  updatedAt: "2026-10-05T00:00:00.000Z",
+  runs: [],
+  ...overrides,
+});
+
 export async function startBridgeHarness(
   setup: (hydra: FakeHydra) => void = () => undefined,
   options: { permissionDelayMs?: number; models?: ModelStore; flags?: FlagStore; configs?: ConfigStore; modelOptions?: ModelOptionStore; changesetPollMs?: number; showImported?: boolean; openStream?: (since: number | undefined, signal: AbortSignal) => Promise<Response> } = {},
@@ -215,7 +283,8 @@ export async function startBridgeHarness(
         editsEveryMs: changesetPollMs,
       })
     : undefined;
-  const backend = new HydraBackend({ catalog, rest: hydra.rest, extState: hydra.extState, sessions: hydra.sessions, version: "0", files: new FileService({ sessions: catalog, dirRoots: [] }), terminals: new TerminalService({ ...(process.platform === "win32" ? {} : { shell: "/bin/sh" }), orphanGraceMs: 200 }), ...(changesets ? { changesets } : {}), ...backendOptions });
+  const automations = new Automations({ rest: hydra.rest, catalog, extensionName: "ahp" });
+  const backend = new HydraBackend({ automations, catalog, rest: hydra.rest, extState: hydra.extState, sessions: hydra.sessions, version: "0", files: new FileService({ sessions: catalog, dirRoots: [] }), terminals: new TerminalService({ ...(process.platform === "win32" ? {} : { shell: "/bin/sh" }), orphanGraceMs: 200 }), ...(changesets ? { changesets } : {}), ...backendOptions });
   const core = new ProtocolCore({ backend });
   await core.start();
   const listener = new AhpListener({ core, tokens });

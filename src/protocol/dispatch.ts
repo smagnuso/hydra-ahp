@@ -17,6 +17,8 @@ const PREFIX_KIND: Record<string, ChannelKind> = {
   terminal: "terminal",
   changeset: "changeset",
   resourceWatch: "resourceWatch",
+  automation: "automations",
+  automationRun: "automationRun",
 };
 
 function reject(reason: string): Validation {
