@@ -30,6 +30,8 @@ const action = (value: Record<string, unknown>) => value as never;
 interface AhpMeta {
   resource?: string;
   definitionMeta?: Record<string, unknown>;
+  // The client's own session settings, which VS Code must get back to consider an edit saved.
+  sessionConfig?: Record<string, unknown>;
 }
 
 export interface AutomationsOptions {
@@ -50,6 +52,11 @@ function toFrame(raw: unknown): ScheduleFrame {
 }
 
 class Invalid extends Error {}
+
+function foreignSettings(template: AutomationDefinition["session"]): Record<string, unknown> | undefined {
+  const foreign = Object.entries(template.config ?? {}).filter(([property]) => optionIdOf(property) === undefined);
+  return foreign.length > 0 ? Object.fromEntries(foreign) : undefined;
+}
 
 function metaOf(schedule: Schedule): AhpMeta {
   return (schedule._meta?.[META_KEY] ?? {}) as AhpMeta;
@@ -297,10 +304,10 @@ export class Automations {
     } as unknown as AutomationRunSummary;
   }
 
-  private templateOf(target: ScheduleTarget): Record<string, unknown> {
+  private templateOf(target: ScheduleTarget, foreign?: Record<string, unknown>): Record<string, unknown> {
     const { agentId, cwd, model, config } = target.new;
     const provider = agentId ?? this.defaultProvider();
-    const settings: Record<string, string> = {};
+    const settings: Record<string, unknown> = { ...foreign };
     const modelConfig: Record<string, string> = {};
     for (const [id, value] of Object.entries(config ?? {})) {
       if (isModelBound(id) || id === "mode") {
@@ -344,7 +351,7 @@ export class Automations {
     return {
       title: label ? `${schedule.title} (${label})` : schedule.title,
       message: { text: schedule.prompt, origin: { kind: "automation" } },
-      session: this.templateOf(schedule.target),
+      session: this.templateOf(schedule.target, metaOf(schedule).sessionConfig),
       target: { kind: schedule.target.reuse ? "previousSession" : "newSession" },
       enabled: schedule.enabled,
       triggers,
@@ -446,9 +453,16 @@ export class Automations {
         }
         const created = this.fieldsOf(definition);
         this.applyTargetKind(created, definition);
+        const sessionConfig = foreignSettings(definition.session!);
         await this.options.rest.createSchedule({
           ...created,
-          _meta: { [META_KEY]: { resource, ...(definition._meta ? { definitionMeta: definition._meta } : {}) } },
+          _meta: {
+            [META_KEY]: {
+              resource,
+              ...(definition._meta ? { definitionMeta: definition._meta } : {}),
+              ...(sessionConfig ? { sessionConfig } : {}),
+            },
+          },
         });
         break;
       }
@@ -464,8 +478,15 @@ export class Automations {
           fields.disableAfterRuns ??= null;
           fields.disableAfterDate ??= null;
         }
-        if (changes._meta !== undefined) {
-          fields._meta = { ...schedule._meta, [META_KEY]: { ...metaOf(schedule), definitionMeta: changes._meta } };
+        if (changes._meta !== undefined || changes.session !== undefined) {
+          const meta: AhpMeta = { ...metaOf(schedule) };
+          if (changes._meta !== undefined) {
+            meta.definitionMeta = changes._meta;
+          }
+          if (changes.session !== undefined) {
+            meta.sessionConfig = foreignSettings(changes.session);
+          }
+          fields._meta = { ...schedule._meta, [META_KEY]: meta };
         }
         await this.options.rest.patchSchedule(schedule.id, fields);
         break;

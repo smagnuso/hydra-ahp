@@ -155,6 +155,21 @@ describe("automations", () => {
     expect(await targetAfter({ enabled: false })).toBeUndefined();
   });
 
+  it("echoes the client's own session settings, which it does not use", async () => {
+    const session = await open(() => undefined);
+    await entries(session);
+    const shown = async (sent: number) => {
+      expect((await echo(session, sent)).rejectionReason).toBeUndefined();
+      return (await entries(session))[0]!.definition.session.config;
+    };
+    const config = { target: "workspace", isolation: "folder" };
+    const created = send(session, AUTOMATIONS_URI, { type: "automation/createRequested", resource: RESOURCE, definition: definition({ session: { provider: "fake", config } }) });
+    expect(await shown(created)).toEqual(config);
+    expect(harness!.hydra.schedules[0]!.target.new).not.toHaveProperty("config");
+    const changes = { session: { provider: "fake", config: { target: "workspace" } } };
+    expect(await shown(send(session, AUTOMATIONS_URI, { type: "automation/updateRequested", resource: RESOURCE, changes }))).toEqual({ target: "workspace" });
+  });
+
   it("leaves out a finished one-time schedule", async () => {
     const session = await open((hydra) => {
       const fired = [{ id: "t", kind: "at" as const, time: "2026-03-02T09:00:00Z" }];
