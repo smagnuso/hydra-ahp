@@ -78,9 +78,10 @@ export type ScheduleOwner =
   | { kind: "extension" | "transformer"; name: string }
   | { kind: "session"; sessionId: string };
 
-export type ScheduleTarget =
-  | { sessionId: string }
-  | { new: { agentId?: string; cwd?: string; model?: string; config?: Record<string, string> } };
+export type ScheduleTarget = {
+  new: { agentId?: string; cwd?: string; model?: string; config?: Record<string, string> };
+  reuse?: boolean;
+};
 
 export type ScheduleTrigger = { id?: string; misfire?: "runOnce" | "skip"; nextRunAt?: string } & (
   | { kind: "cron"; expression: string; timeZone: string }

@@ -237,9 +237,11 @@ a daemon that has schedules; without one no automation catalogue is offered.
 | Schedule | What you can do in the client |
 | --- | --- |
 | Made here or by an agent | edit, delete, run now, cancel its run |
-| The same, aimed at an existing session | delete, run now, cancel its run |
 | Made by you elsewhere, or by another extension | run now |
 
+- "Same Chat" makes each run continue the previous run's session. Changing
+  where or how the schedule starts its session begins a fresh one. A schedule
+  made in a chat to come back to it shows as "Same Chat".
 - `/automate <task>` in a chat (VS Code's "Create with Agent") asks the agent to
   draft a Hydra schedule and create it once you approve. VS Code's own skill and
   automation tools are not passed to the agent. Other Hydra clients show the

@@ -74,7 +74,7 @@ describe("automations", () => {
     const session = await open((hydra) => {
       hydra.schedules = [
         SCHEDULE({ id: "mine", owner: OURS, target: { new: { agentId: "fake", model: "m1", config: { effort: "high", sandbox: "on" } } } }),
-        SCHEDULE({ id: "pinned", owner: OURS, target: { sessionId: "h1" } }),
+        SCHEDULE({ id: "pinned", owner: OURS, target: { new: { agentId: "fake", cwd: "/tmp" }, reuse: true } }),
         SCHEDULE({ id: "agents", title: "Standup", owner: { kind: "session", sessionId: "h1" }, target: { new: {} } }),
         SCHEDULE({ id: "theirs", owner: { kind: "extension", name: "summarizer" }, disableAfterRuns: 3, runCount: 1 }),
       ];
@@ -86,7 +86,7 @@ describe("automations", () => {
       model: { id: "m1", config: { reasoningEffort: "high" } },
       config: { "acp.sandbox": "on" },
     });
-    expect(pinned?.operations).toEqual(["remove", "run"]);
+    expect(pinned?.definition).toMatchObject({ target: { kind: "previousSession" }, session: { provider: "fake" } });
     expect(agents?.operations).toEqual(["update", "remove", "run"]);
     expect(agents?.definition.title).toBe("Standup");
     expect(theirs?.operations).toEqual(["run"]);
@@ -133,6 +133,26 @@ describe("automations", () => {
     expect((await echo(session, removed)).rejectionReason).toBeUndefined();
     expect(harness?.hydra.schedules).toEqual([]);
     expect((harness?.core.store.state(AUTOMATIONS_URI) as AutomationState).entries).toEqual([]);
+  });
+
+  it("maps Same Chat to reusing a session, and keeps it across an edit that does not name it", async () => {
+    const session = await open(() => undefined);
+    await entries(session);
+    const created = send(session, AUTOMATIONS_URI, {
+      type: "automation/createRequested",
+      resource: RESOURCE,
+      definition: definition({ target: { kind: "previousSession" } }),
+    });
+    expect((await echo(session, created)).rejectionReason).toBeUndefined();
+    expect(harness?.hydra.writes.at(-1)?.params).toMatchObject({ target: { new: { agentId: "fake" }, reuse: true } });
+    const targetAfter = async (changes: Record<string, unknown>) => {
+      const sent = send(session, AUTOMATIONS_URI, { type: "automation/updateRequested", resource: RESOURCE, changes });
+      expect((await echo(session, sent)).rejectionReason).toBeUndefined();
+      return (harness?.hydra.writes.at(-1)?.params as { target?: unknown }).target;
+    };
+    expect(await targetAfter({ session: { provider: "fake" } })).toEqual({ new: { agentId: "fake" }, reuse: true });
+    expect(await targetAfter({ target: { kind: "newSession" } })).toEqual({ new: { agentId: "fake" } });
+    expect(await targetAfter({ enabled: false })).toBeUndefined();
   });
 
   it("refuses what Hydra cannot do, and changes to someone else's schedule", async () => {

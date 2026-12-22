@@ -136,7 +136,14 @@ export class Automations {
       log.info("this daemon serves no schedules, so no automations", err instanceof Error ? err.message : err);
       return;
     }
-    this.capabilities = { create: {}, schedules: {}, runCancellation: {}, runHistoryLimit: RUN_HISTORY_LIMIT };
+    // VS Code's "Same Chat". Newer than the protocol package's types.
+    this.capabilities = {
+      create: {},
+      schedules: {},
+      runCancellation: {},
+      runHistoryLimit: RUN_HISTORY_LIMIT,
+      targets: { previousSession: {} },
+    } as AutomationCapabilities;
     core.createChannel(AUTOMATIONS_URI, { entries: this.schedules.map((schedule) => this.entryOf(schedule)) } as AutomationState);
     // A run's session can reach the catalog after the run does, and only then can be linked.
     this.options.catalog.onChange(() => this.publishChanges());
@@ -279,14 +286,6 @@ export class Automations {
   }
 
   private templateOf(target: ScheduleTarget): Record<string, unknown> {
-    if ("sessionId" in target) {
-      const entry = this.options.catalog.entry(target.sessionId);
-      const provider = entry?.agentId ?? this.defaultProvider();
-      return {
-        ...(provider ? { provider } : {}),
-        ...(entry?.cwd ? { workingDirectories: [cwdToUri(entry.cwd)] } : {}),
-      };
-    }
     const { agentId, cwd, model, config } = target.new;
     const provider = agentId ?? this.defaultProvider();
     const settings: Record<string, string> = {};
@@ -334,6 +333,7 @@ export class Automations {
       title: label ? `${schedule.title} (${label})` : schedule.title,
       message: { text: schedule.prompt, origin: { kind: "automation" } },
       session: this.templateOf(schedule.target),
+      target: { kind: schedule.target.reuse ? "previousSession" : "newSession" },
       enabled: schedule.enabled,
       triggers,
       ...(conditions.length > 0 ? { disableConditions: conditions } : {}),
@@ -342,7 +342,7 @@ export class Automations {
   }
 
   private entryOf(schedule: Schedule): AutomationEntry {
-    const operations = !this.manages(schedule) ? ["run"] : "new" in schedule.target ? ["update", "remove", "run"] : ["remove", "run"];
+    const operations = this.manages(schedule) ? ["update", "remove", "run"] : ["run"];
     return {
       resource: resourceOf(schedule),
       definition: this.definitionOf(schedule),
@@ -432,8 +432,10 @@ export class Automations {
             throw new Invalid(`definition.${key} is required`);
           }
         }
+        const created = this.fieldsOf(definition);
+        this.applyTargetKind(created, definition);
         await this.options.rest.createSchedule({
-          ...this.fieldsOf(definition),
+          ...created,
           _meta: { [META_KEY]: { resource, ...(definition._meta ? { definitionMeta: definition._meta } : {}) } },
         });
         break;
@@ -445,6 +447,7 @@ export class Automations {
         this.requireOperation(schedule, "update");
         const changes = (next.changes ?? {}) as Partial<AutomationDefinition>;
         const fields = this.fieldsOf(changes);
+        this.applyTargetKind(fields, changes, schedule.target);
         if (changes.disableConditions !== undefined) {
           fields.disableAfterRuns ??= null;
           fields.disableAfterDate ??= null;
@@ -532,6 +535,20 @@ export class Automations {
       }
     }
     return fields;
+  }
+
+  // Whether runs share a session is a field beside the session template, and either can change alone.
+  private applyTargetKind(fields: Record<string, unknown>, definition: Partial<AutomationDefinition>, held?: ScheduleTarget): void {
+    const kind = (definition as { target?: { kind?: string } }).target?.kind;
+    if (kind !== undefined && kind !== "newSession" && kind !== "previousSession") {
+      throw new Invalid(`this host cannot run an automation in a ${kind}`);
+    }
+    const target = (fields.target ?? held) as ScheduleTarget | undefined;
+    if (!target || (kind === undefined && fields.target === undefined)) {
+      return;
+    }
+    const reuse = kind === undefined ? held?.reuse === true : kind === "previousSession";
+    fields.target = { new: target.new, ...(reuse ? { reuse } : {}) };
   }
 
   private targetOf(template: AutomationDefinition["session"]): ScheduleTarget {

@@ -8,7 +8,7 @@ const INSTRUCTIONS = `The user is setting up an automation: a prompt that Hydra 
 Create it with the schedule_create tool (hydra-acp-schedule). Without that tool, use the hydra-acp-schedule skill or \`hydra schedule add\`. Do not use a scheduler of your own.
 - If the task or the time is missing or ambiguous, ask.
 - Show a short draft first (title, when, where it runs, the exact prompt) and wait for the user to approve it.
-- Repeating: set new_session, so each run starts a fresh session. It remembers nothing of this chat, so the prompt must stand on its own.
+- Repeating: set new_session, so each run starts a fresh session, or reuse_session if runs should build on the one before. Neither remembers this chat, so the prompt must stand on its own.
 - One time: leave new_session unset, so it comes back to this chat.`;
 
 // A leading slash would make some agents treat the message as a command of their own and reject it.
