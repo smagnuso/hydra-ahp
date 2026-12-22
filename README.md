@@ -251,6 +251,7 @@ a daemon that has schedules; without one no automation catalogue is offered.
 - A pending one-time schedule reads as a cron expression for that date, allowed
   to run once. One more than a year away shows no trigger.
 - A run links to its session unless that session is ancillary or deleted.
+- A one-time schedule drops off the list once it has run successfully.
 - Changes made elsewhere appear as they happen.
 - Event triggers, custom agents, customizations, attachments and worktrees are
   refused.

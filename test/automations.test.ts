@@ -155,6 +155,18 @@ describe("automations", () => {
     expect(await targetAfter({ enabled: false })).toBeUndefined();
   });
 
+  it("leaves out a finished one-time schedule", async () => {
+    const session = await open((hydra) => {
+      const fired = [{ id: "t", kind: "at" as const, time: "2026-03-02T09:00:00Z" }];
+      hydra.schedules = [
+        SCHEDULE({ id: "done", triggers: fired, ranAt: "2026-03-02T09:00:00Z" }),
+        SCHEDULE({ id: "failed", triggers: fired }),
+        SCHEDULE({ id: "live", ranAt: "2026-03-02T09:00:00Z" }),
+      ];
+    });
+    expect((await entries(session)).map((entry) => entry.resource)).toEqual(["ahp-automation:/failed", "ahp-automation:/live"]);
+  });
+
   it("refuses what Hydra cannot do, and changes to someone else's schedule", async () => {
     const session = await open((hydra) => {
       hydra.schedules = [SCHEDULE()];

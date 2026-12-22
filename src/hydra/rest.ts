@@ -116,6 +116,7 @@ export interface Schedule {
   suspended?: string;
   waitingOn?: string;
   nextRunAt?: string;
+  ranAt?: string;
   _meta?: Record<string, unknown>;
   createdAt: string;
   updatedAt: string;

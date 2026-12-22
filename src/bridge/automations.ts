@@ -144,7 +144,7 @@ export class Automations {
       runHistoryLimit: RUN_HISTORY_LIMIT,
       targets: { previousSession: {} },
     } as AutomationCapabilities;
-    core.createChannel(AUTOMATIONS_URI, { entries: this.schedules.map((schedule) => this.entryOf(schedule)) } as AutomationState);
+    core.createChannel(AUTOMATIONS_URI, { entries: this.listed().map((schedule) => this.entryOf(schedule)) } as AutomationState);
     // A run's session can reach the catalog after the run does, and only then can be linked.
     this.options.catalog.onChange(() => this.publishChanges());
     void runStream(
@@ -220,11 +220,23 @@ export class Automations {
     await this.options.catalog.pollAgain();
   }
 
+  // A finished one-time schedule is still held, for its runs, but not offered.
+  private listed(): Schedule[] {
+    return this.schedules.filter(
+      (schedule) =>
+        !(
+          schedule.ranAt !== undefined &&
+          schedule.triggers.length > 0 &&
+          schedule.triggers.every((trigger) => trigger.kind === "at" && trigger.nextRunAt === undefined)
+        ),
+    );
+  }
+
   private publishChanges(): void {
     const held = new Map(
       (this.core.store.state(AUTOMATIONS_URI) as AutomationState).entries.map((entry) => [entry.resource, entry]),
     );
-    for (const schedule of this.schedules) {
+    for (const schedule of this.listed()) {
       const entry = this.entryOf(schedule);
       if (JSON.stringify(held.get(entry.resource)) !== JSON.stringify(entry)) {
         this.core.publish(AUTOMATIONS_URI, action({ type: "automation/set", automation: entry }));
