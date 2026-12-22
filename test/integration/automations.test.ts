@@ -57,9 +57,10 @@ describe("automations against a scratch daemon", () => {
     const first = (await ahp.session.client.request("runAutomation" as never, request as never)) as unknown as { resource: string };
     const again = (await ahp.session.client.request("runAutomation" as never, request as never)) as unknown as { resource: string };
     expect(again.resource).toBe(first.resource);
-    const run = await until("run completed", async () => {
+    // The link arrives once the session is listed, which can be after the run completes.
+    const run = await until("run completed and linked", async () => {
       const found = (await entry())?.runs.find((candidate) => candidate.resource === first.resource);
-      return found?.lifecycle.status === "completed" ? found : undefined;
+      return found?.lifecycle.status === "completed" && found.primarySession ? found : undefined;
     });
     const opened = await ahp.session.client.subscribe(run.primarySession as string);
     expect((opened.result.snapshot?.state as { origin?: unknown }).origin).toEqual({ kind: "automation", automation: RESOURCE, run: first.resource });

@@ -3,6 +3,7 @@ import type { AutomationEntry, AutomationRunState, AutomationState } from "@micr
 import { AUTOMATIONS_URI } from "../src/protocol/channels.js";
 import { ROW, SCHEDULE, startBridgeHarness, type BridgeHarness, type FakeHydra } from "./support/bridge-harness.js";
 import type { Session } from "./support/harness.js";
+import { WORK_DIR, WORK_URI } from "./support/scratch.js";
 
 let harness: BridgeHarness | undefined;
 
@@ -17,7 +18,7 @@ const OURS = { kind: "extension", name: "ahp" } as const;
 const definition = (overrides: Record<string, unknown> = {}) => ({
   title: "Morning",
   message: { text: "check the build", origin: { kind: "automation" } },
-  session: { provider: "fake", workingDirectories: ["file:///tmp"] },
+  session: { provider: "fake", workingDirectories: [WORK_URI] },
   enabled: true,
   triggers: [{ id: "t", kind: "schedule", schedule: { expression: "0 9 * * *", timeZone: "UTC" } }],
   ...overrides,
@@ -74,7 +75,7 @@ describe("automations", () => {
     const session = await open((hydra) => {
       hydra.schedules = [
         SCHEDULE({ id: "mine", owner: OURS, target: { new: { agentId: "fake", model: "m1", config: { effort: "high", sandbox: "on" } } } }),
-        SCHEDULE({ id: "pinned", owner: OURS, target: { new: { agentId: "fake", cwd: "/tmp" }, reuse: true } }),
+        SCHEDULE({ id: "pinned", owner: OURS, target: { new: { agentId: "fake", cwd: WORK_DIR }, reuse: true } }),
         SCHEDULE({ id: "agents", title: "Standup", owner: { kind: "session", sessionId: "h1" }, target: { new: {} } }),
         SCHEDULE({ id: "theirs", owner: { kind: "extension", name: "summarizer" }, disableAfterRuns: 3, runCount: 1 }),
       ];
@@ -117,7 +118,7 @@ describe("automations", () => {
     expect((set.action as unknown as { automation: AutomationEntry }).automation.resource).toBe(RESOURCE);
     expect(harness?.hydra.writes.find((write) => write.method === "POST schedule")?.params).toMatchObject({
       prompt: "check the build",
-      target: { new: { agentId: "fake", cwd: "/tmp" } },
+      target: { new: { agentId: "fake", cwd: WORK_DIR } },
       triggers: [{ id: "t", kind: "cron", expression: "0 9 * * *", timeZone: "UTC" }],
     });
 
