@@ -231,13 +231,9 @@ one every edited file shows as new.
 ### Automations
 
 Hydra's schedules (`hydra schedule list`) show up as automations, whoever made
-them, with the owner in the title when it is another extension. This needs
-a daemon that has schedules; without one no automation catalogue is offered.
-
-| Schedule | What you can do in the client |
-| --- | --- |
-| Made here or by an agent | edit, delete, run now, cancel its run |
-| Made by you elsewhere, or by another extension | run now |
+them, and can be edited, deleted, run now and have their runs cancelled. This
+needs a daemon that has schedules; without one no automation catalogue is
+offered.
 
 - "Same Chat" makes each run continue the previous run's session. Changing
   where or how the schedule starts its session begins a fresh one. A schedule

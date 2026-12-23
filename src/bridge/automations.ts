@@ -38,7 +38,6 @@ export interface AutomationsOptions {
   rest: HydraRest;
   catalog: Catalog;
   // The name Hydra runs this extension under, which is what it records as the owner of schedules made here.
-  extensionName: string;
 }
 
 interface ScheduleFrame {
@@ -278,15 +277,6 @@ export class Automations {
     return this.schedules.find((schedule) => resourceOf(schedule) === resource);
   }
 
-  private owns(schedule: Schedule): boolean {
-    return schedule.owner.kind === "extension" && schedule.owner.name === this.options.extensionName;
-  }
-
-  // A schedule an agent made was made for the user, who may change it from here.
-  private manages(schedule: Schedule): boolean {
-    return this.owns(schedule) || schedule.owner.kind === "session";
-  }
-
   private defaultProvider(): string | undefined {
     return this.options.catalog.agents()[0]?.provider;
   }
@@ -325,8 +315,6 @@ export class Automations {
   }
 
   private definitionOf(schedule: Schedule): AutomationDefinition {
-    const owner = schedule.owner;
-    const label = this.owns(schedule) || owner.kind === "user" || owner.kind === "session" ? undefined : owner.name;
     const conditions: Array<Record<string, unknown>> = [];
     const triggers: Array<Record<string, unknown>> = [];
     for (const trigger of schedule.triggers) {
@@ -349,7 +337,7 @@ export class Automations {
     }
     const meta = metaOf(schedule).definitionMeta;
     return {
-      title: label ? `${schedule.title} (${label})` : schedule.title,
+      title: schedule.title,
       message: { text: schedule.prompt, origin: { kind: "automation" } },
       session: this.templateOf(schedule.target, metaOf(schedule).sessionConfig),
       target: { kind: schedule.target.reuse ? "previousSession" : "newSession" },
@@ -361,14 +349,13 @@ export class Automations {
   }
 
   private entryOf(schedule: Schedule): AutomationEntry {
-    const operations = this.manages(schedule) ? ["update", "remove", "run"] : ["run"];
     return {
       resource: resourceOf(schedule),
       definition: this.definitionOf(schedule),
       ...(schedule.nextRunAt ? { nextRunAt: schedule.nextRunAt } : {}),
       ...(schedule.disableAfterRuns !== undefined ? { runCount: schedule.runCount } : {}),
       runs: [...schedule.runs].reverse().map((run) => this.summaryOf(schedule, run)),
-      operations,
+      operations: ["update", "remove", "run"],
       createdAt: schedule.createdAt,
       modifiedAt: schedule.updatedAt,
       _meta: {
@@ -470,7 +457,6 @@ export class Automations {
         if (!schedule) {
           throw new Invalid("no such automation");
         }
-        this.requireOperation(schedule, "update");
         const changes = (next.changes ?? {}) as Partial<AutomationDefinition>;
         const fields = this.fieldsOf(changes);
         this.applyTargetKind(fields, changes, schedule.target);
@@ -495,7 +481,6 @@ export class Automations {
         if (!schedule) {
           return;
         }
-        this.requireOperation(schedule, "remove");
         await this.options.rest.deleteSchedule(schedule.id);
         // The accepted action takes the entry out of the channel.
         return;
@@ -504,12 +489,6 @@ export class Automations {
         throw new Invalid("this host does not accept that action");
     }
     await this.refresh();
-  }
-
-  private requireOperation(schedule: Schedule, operation: "update" | "remove"): void {
-    if (!(this.entryOf(schedule).operations as string[]).includes(operation)) {
-      throw new Invalid(`this automation belongs to something else and cannot be changed here (${operation})`);
-    }
   }
 
   // The Hydra fields for whichever parts of a definition are given.
@@ -639,10 +618,6 @@ export class Automations {
     const state = this.runState(channel);
     if (!state || (state.lifecycle.status !== "pending" && state.lifecycle.status !== "running")) {
       throw new Invalid("the run is not in progress");
-    }
-    const schedule = this.schedules.find((candidate) => candidate.id === parsed.scheduleId) as Schedule;
-    if (!this.manages(schedule)) {
-      throw new Invalid("only the schedule's owner can cancel its run");
     }
     await this.options.rest.cancelScheduleRun(parsed.scheduleId, parsed.runId);
     await this.refresh();

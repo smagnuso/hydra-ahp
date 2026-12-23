@@ -114,7 +114,7 @@ export async function startApp(initial: Config, version: string): Promise<App> {
   });
   const attachments = new AttachmentStore(config.attachmentsPath);
   attachments.sweep(ATTACHMENT_MAX_AGE_MS);
-  const automations = new Automations({ rest, catalog, extensionName: config.extensionName });
+  const automations = new Automations({ rest, catalog });
   const backend = new HydraBackend({ automations, catalog, rest, extState, sessions, version, files, terminals, changesets, attachments, permissionDelayMs: config.permissionDelayMs });
   const core = new ProtocolCore({ backend, detachGraceMs: DETACH_GRACE_MS });
   await core.start();

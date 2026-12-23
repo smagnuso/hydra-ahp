@@ -71,7 +71,7 @@ describe("automations", () => {
     expect((result.result.snapshot?.state as AutomationState).entries).toHaveLength(1);
   });
 
-  it("lists every schedule, and lets only its own be changed", async () => {
+  it("lists every schedule, and lets each be changed", async () => {
     const session = await open((hydra) => {
       hydra.schedules = [
         SCHEDULE({ id: "mine", owner: OURS, target: { new: { agentId: "fake", model: "m1", config: { effort: "high", sandbox: "on" } } } }),
@@ -90,8 +90,8 @@ describe("automations", () => {
     expect(pinned?.definition).toMatchObject({ target: { kind: "previousSession" }, session: { provider: "fake" } });
     expect(agents?.operations).toEqual(["update", "remove", "run"]);
     expect(agents?.definition.title).toBe("Standup");
-    expect(theirs?.operations).toEqual(["run"]);
-    expect(theirs?.definition.title).toBe("Nightly (summarizer)");
+    expect(theirs?.operations).toEqual(["update", "remove", "run"]);
+    expect(theirs?.definition.title).toBe("Nightly");
     expect(theirs?.definition.disableConditions).toEqual([{ kind: "afterRuns", max: 3 }]);
     expect(theirs?.runCount).toBe(1);
   });
@@ -183,13 +183,12 @@ describe("automations", () => {
     expect((await entries(session)).map((entry) => entry.resource)).toEqual(["ahp-automation:/failed", "ahp-automation:/live"]);
   });
 
-  it("refuses what Hydra cannot do, and changes to someone else's schedule", async () => {
+  it("refuses what Hydra cannot do", async () => {
     const session = await open((hydra) => {
       hydra.schedules = [SCHEDULE()];
     });
     await entries(session);
     const refusals = [
-      { type: "automation/removed", resource: "ahp-automation:/sched_a" },
       { type: "automation/createRequested", resource: RESOURCE, definition: definition({ session: { config: { isolation: "worktree" } } }) },
       { type: "automation/createRequested", resource: RESOURCE, definition: definition({ triggers: [{ id: "e", kind: "event" }] }) },
     ];
