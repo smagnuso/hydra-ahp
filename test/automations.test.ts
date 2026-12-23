@@ -171,6 +171,23 @@ describe("automations", () => {
     expect(await shown(send(session, AUTOMATIONS_URI, { type: "automation/updateRequested", resource: RESOURCE, changes }))).toEqual({ target: "workspace" });
   });
 
+  it("shows Hydra's default agent for a schedule that names none, and leaves it unset", async () => {
+    const session = await open((hydra) => {
+      hydra.agents = [{ id: "first", name: "First" }, { id: "fake", name: "Fake" }];
+      hydra.defaultAgent = "fake";
+      hydra.schedules = [SCHEDULE({ target: { new: {} } })];
+    });
+    const [entry] = await entries(session);
+    expect(entry?.definition.session).toEqual({ provider: "fake" });
+    const savedAs = async (provider: string) => {
+      const sent = send(session, AUTOMATIONS_URI, { type: "automation/updateRequested", resource: "ahp-automation:/sched_a", changes: { session: { provider } } });
+      expect((await echo(session, sent)).rejectionReason).toBeUndefined();
+      return (harness?.hydra.writes.at(-1)?.params as { target?: unknown }).target;
+    };
+    expect(await savedAs("fake")).toEqual({ new: {} });
+    expect(await savedAs("first")).toEqual({ new: { agentId: "first" } });
+  });
+
   it("leaves out a finished one-time schedule", async () => {
     const session = await open((hydra) => {
       const fired = [{ id: "t", kind: "at" as const, time: "2026-03-02T09:00:00Z" }];

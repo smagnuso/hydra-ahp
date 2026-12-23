@@ -60,6 +60,7 @@ export interface HydraAgent {
 }
 
 export interface HydraConfig {
+  defaultAgent?: string;
   sessionDefaults?: Record<string, Record<string, string>>;
 }
 

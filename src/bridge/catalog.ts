@@ -106,6 +106,7 @@ export class Catalog {
   private frameQueue: Promise<void> = Promise.resolve();
   private rawAgents: HydraAgent[] = [];
   private sessionDefaults: Record<string, Record<string, string>> = {};
+  private defaultAgentId: string | undefined;
   private agentList: AgentInfo[] = [];
   private readonly changeTotals = new Map<string, { additions: number; deletions: number; files: number }>();
   private readonly discoveredWorkdirs = new Map<string, Set<string>>();
@@ -222,6 +223,11 @@ export class Catalog {
     const lead = this.membersOf(sessionUri)[0];
     const origin = lead ? this.originLookup?.(lead) : undefined;
     return origin ? { origin } : {};
+  }
+
+  // The agent Hydra runs when none is named.
+  defaultAgent(): string | undefined {
+    return this.defaultAgentId;
   }
 
   agents(): AgentInfo[] {
@@ -809,7 +815,7 @@ export class Catalog {
     return this.buildAgents();
   }
 
-  // Hydra reloads sessionDefaults while it runs, so they are read again with every agent refresh.
+  // Hydra reloads its defaults while it runs, so they are read again with every agent refresh.
   private async loadAgents(): Promise<void> {
     const [agents, config] = await Promise.all([
       this.rest.agents(),
@@ -822,6 +828,7 @@ export class Catalog {
     if (config?.sessionDefaults) {
       this.sessionDefaults = config.sessionDefaults;
     }
+    this.defaultAgentId = config?.defaultAgent ?? this.defaultAgentId;
   }
 
   // VS Code resolves a session's content provider from its scheme, which is the agent id, and renders nothing for a

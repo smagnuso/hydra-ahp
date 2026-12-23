@@ -278,7 +278,8 @@ export class Automations {
   }
 
   private defaultProvider(): string | undefined {
-    return this.options.catalog.agents()[0]?.provider;
+    const named = this.options.catalog.defaultAgent();
+    return named && this.options.catalog.hasAgent(named) ? named : this.options.catalog.agents()[0]?.provider;
   }
 
   private summaryOf(schedule: Schedule, run: ScheduleRun): AutomationRunSummary {
@@ -460,6 +461,7 @@ export class Automations {
         const changes = (next.changes ?? {}) as Partial<AutomationDefinition>;
         const fields = this.fieldsOf(changes);
         this.applyTargetKind(fields, changes, schedule.target);
+        this.keepAgentUnset(fields, schedule.target);
         if (changes.disableConditions !== undefined) {
           fields.disableAfterRuns ??= null;
           fields.disableAfterDate ??= null;
@@ -561,6 +563,16 @@ export class Automations {
     }
     const reuse = kind === undefined ? held?.reuse === true : kind === "previousSession";
     fields.target = { new: target.new, ...(reuse ? { reuse } : {}) };
+  }
+
+  // A client sends back the agent it was shown; one that was never set keeps following Hydra's default.
+  private keepAgentUnset(fields: Record<string, unknown>, held: ScheduleTarget): void {
+    const target = fields.target as ScheduleTarget | undefined;
+    if (!target || held.new.agentId !== undefined || target.new.agentId !== this.defaultProvider()) {
+      return;
+    }
+    const { agentId: _shown, ...rest } = target.new;
+    fields.target = { ...target, new: rest };
   }
 
   private targetOf(template: AutomationDefinition["session"]): ScheduleTarget {

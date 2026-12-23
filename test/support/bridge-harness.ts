@@ -56,6 +56,7 @@ export class FakeHydra {
   readonly pageCalls: Array<{ beforeSeq: number; turns?: number }> = [];
   rows: HydraSessionEntry[] = [];
   agents: Array<{ id: string; name: string }> = [];
+  defaultAgent?: string;
   // Undefined stands for a daemon too old to serve schedules.
   schedules: Schedule[] | undefined;
   private scheduleStream: ReadableStreamDefaultController<Uint8Array> | undefined;
@@ -181,7 +182,7 @@ export class FakeHydra {
       const run = this.schedules?.find((schedule) => schedule.id === id)?.runs.find((entry) => entry.id === runId);
       Object.assign(run ?? {}, { status: "cancelled", completedAt: new Date().toISOString() });
     },
-    config: async () => ({}),
+    config: async () => ({ defaultAgent: this.defaultAgent }),
     sessionDiff: async (id: string) => (this.edited.get(id) ?? []).map((file) => typeof file === "string"
       ? { path: file, hunks: [{ oldText: "before\n", newText: "after\n" }] }
       : file),
