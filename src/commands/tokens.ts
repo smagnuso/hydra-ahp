@@ -7,6 +7,9 @@ export const COMMAND_SPEC = {
   verb: COMMAND_VERB,
   argsHint: "mint <label> [--files full|read|scoped] | url [label] | list | revoke <id>",
   description: "Manage the AHP connection tokens (VS Code chat.remoteAgentHosts)",
+  // Token management is instant and independent of the session's turn
+  // state, so a busy daemon runs it out-of-band instead of queueing.
+  dispatch: "immediate",
 };
 
 const USAGE = `usage: token mint <label> [--files ${FILE_LEVELS.join("|")}] | token url [label] [--files ...] | token list | token revoke <id>`;
