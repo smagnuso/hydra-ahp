@@ -127,6 +127,46 @@ describe("turn accounting around steering, cancels and agent-initiated turns", (
     ]);
   });
 
+  it("renders an immediate slash dispatch through Hydra's broadcast echo instead of a local steer turn", async () => {
+    harness = await startBridgeHarness();
+    const { session, oracle } = await open();
+    hydra(agentStarted("a1"), 1_000);
+    hydra(said("working"), 1_100);
+    await session.waitFor((envelope) => envelope.action.type === "chat/delta");
+    harness.hydra.sessions.steer = async () => {
+      hydra({
+        sessionUpdate: "agent_message_chunk",
+        content: { type: "text", text: "\n» /hydra priority high\n" },
+        _meta: { "hydra-acp": { synthetic: true, commandEcho: true } },
+      }, 1_200);
+      hydra({
+        sessionUpdate: "agent_message_chunk",
+        content: { type: "text", text: "priority: high\n" },
+        _meta: { "hydra-acp": { synthetic: true } },
+      }, 1_210);
+      await sleep(30);
+      return { outcome: "injected", immediate: true };
+    };
+
+    await dispatch(session, {
+      type: "chat/pendingMessageSet",
+      kind: "steering",
+      id: "s1",
+      message: { text: "/hydra priority high", origin: { kind: "user" } },
+    });
+    await session.waitFor((envelope) => envelope.action.type === "chat/pendingMessageRemoved");
+    hydra(agentEnded("a1", 400), 1_400);
+    await session.waitFor((envelope) => envelope.action.type === "chat/turnComplete" && (envelope.action as { turnId?: string }).turnId === "a1");
+
+    const text = (turn: ChatState["turns"][number]) =>
+      turn.responseParts.map((part) => (part.kind === "markdown" ? part.content : "")).join("");
+    const state = chat(session, oracle);
+    expect(state.steeringMessage).toBeUndefined();
+    expect(state.turns.map((turn) => turn.id)).toEqual(["a1"]);
+    expect(text(state.turns[0])).toContain("» /hydra priority high");
+    expect(text(state.turns[0])).toContain("priority: high");
+  });
+
   it("decides a cancel on the turns Hydra reported while a steer was in flight, so it never reaches the next turn", async () => {
     harness = await startBridgeHarness();
     const { session } = await open();

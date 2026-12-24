@@ -1498,7 +1498,8 @@ export class SessionBridge implements SessionListener {
   }
 
   // Per PROTOCOL.md: startedNewTurn without detached is an entry Hydra queued for us, whose start consumes the chip;
-  // detached is already covered by _hydra_turn_started; injected is never echoed to the steering client.
+  // detached is already covered by _hydra_turn_started; injected is never echoed to the steering client, except that
+  // an immediate dispatch broadcasts a command echo to every client, this one included.
   private holdForSteer(): void {
     this.releaseSteerHold();
     let release = (): void => undefined;
@@ -1542,8 +1543,9 @@ export class SessionBridge implements SessionListener {
     }
     this.dropSend(entry);
     // Hydra does not echo an injected steer to the client that sent it, so the turn carrying it is announced here,
-    // before the held answer to it is let through.
-    if (result.outcome === "injected") {
+    // before the held answer to it is let through. An immediate slash dispatch is the exception: its echo and reply
+    // are broadcast into the running turn, so a local announcement would show the command twice.
+    if (result.outcome === "injected" && result.immediate !== true) {
       this.publish(this.mapper.steer(`steer-${steer.id}`, Date.now(), steer.message, steer.id));
     }
     // The reply can beat the client's own pendingMessageSet into the chat, so look for the chip once that has landed.

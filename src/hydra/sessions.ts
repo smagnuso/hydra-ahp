@@ -35,6 +35,8 @@ export type SteeringOutcome = "injected" | "startedNewTurn" | "promptRequired" |
 export interface SteeringResult {
   outcome: SteeringOutcome;
   detached?: boolean;
+  /** Only with "injected": Hydra ran a built-in slash command out-of-band and already echoed it to every client. */
+  immediate?: boolean;
 }
 
 export interface QueueEditResult {
@@ -146,7 +148,11 @@ export class HydraSessions {
     );
     const outcome = text(result.outcome);
     const known = outcome === "injected" || outcome === "startedNewTurn" || outcome === "promptRequired";
-    return { outcome: known ? outcome : "failed", ...(result.detached === true ? { detached: true } : {}) };
+    return {
+      outcome: known ? outcome : "failed",
+      ...(result.detached === true ? { detached: true } : {}),
+      ...(result.immediate === true ? { immediate: true } : {}),
+    };
   }
 
   async updateQueued(hydraId: string, messageId: string, prompt: Json[]): Promise<QueueEditResult> {
