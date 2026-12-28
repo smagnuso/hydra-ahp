@@ -25,7 +25,7 @@ const DEFAULT_EXCLUDES = ["**/.git", "**/.hg", "**/.svn", "**/node_modules"];
 
 type Json = Record<string, unknown>;
 
-type Watch = (path: string, listener: (event: WatchEventType, name: string | Buffer | null) => void) => FSWatcher;
+type Watch = (path: string, listener: (event: WatchEventType, name: string | Buffer | null) => void, recursive: boolean) => FSWatcher;
 
 export interface ResourceWatchServiceOptions {
   files: Pick<FileService, "authorizeWatch">;
@@ -34,6 +34,9 @@ export interface ResourceWatchServiceOptions {
   debounceMs?: number;
   graceMs?: number;
   maxDirectories?: number;
+  // Covers a recursive watch with one OS watcher on its root. Defaults to true on macOS, where every watcher opened
+  // or closed makes libuv rebuild one stream over all of them while the event loop waits.
+  nativeRecursive?: boolean;
   // Told of each (non-excluded) change under a watched tree, so other services can refresh when something moves
   // instead of polling. Only trees a client asked to watch are covered.
   onActivity?: (path: string) => void;
@@ -43,17 +46,20 @@ interface Running {
   root: string;
   state: ResourceWatchState;
   isDirectory: boolean;
+  native: boolean;
+  // Directories listed into `known`; a native watch past the cap reports paths it never listed.
+  listed: number;
   excluded: (relativePath: string) => boolean;
   included: ((relativePath: string) => boolean) | undefined;
   watched: Map<string, DirectoryListener>;
   known: Set<string>;
   capWarned: boolean;
-  pending: Set<string>;
+  pending: Map<string, WatchEventType>;
   timer: NodeJS.Timeout | undefined;
   stopped: boolean;
 }
 
-type DirectoryListener = (name: string | Buffer | null) => void;
+type DirectoryListener = (event: WatchEventType, name: string | Buffer | null) => void;
 
 // One OS watcher per path, shared by every watch that covers it.
 interface SharedWatcher {
@@ -83,6 +89,7 @@ export class ResourceWatchService {
   private core!: ProtocolCore;
   private readonly files: Pick<FileService, "authorizeWatch">;
   private readonly watch: Watch;
+  private readonly nativeRecursive: boolean;
   private readonly running = new Map<string, Running>();
   private readonly states = new Map<string, ResourceWatchState>();
   private readonly graceTimers = new Map<string, NodeJS.Timeout>();
@@ -90,7 +97,8 @@ export class ResourceWatchService {
 
   constructor(private readonly options: ResourceWatchServiceOptions) {
     this.files = options.files;
-    this.watch = options.watch ?? ((path, listener) => fsWatch(path, { persistent: false }, listener));
+    this.watch = options.watch ?? ((path, listener, recursive) => fsWatch(path, { persistent: false, recursive }, listener));
+    this.nativeRecursive = options.nativeRecursive ?? process.platform === "darwin";
   }
 
   start(core: ProtocolCore): void {
@@ -179,20 +187,23 @@ export class ResourceWatchService {
       root,
       state,
       isDirectory,
+      native: isDirectory && state.recursive && this.nativeRecursive,
+      listed: 0,
       excluded: pathMatcher([...DEFAULT_EXCLUDES, ...excludes]),
       included: includes ? pathMatcher(includes) : undefined,
       watched: new Map(),
       capWarned: false,
       known: new Set([root]),
-      pending: new Set(),
+      pending: new Map(),
       timer: undefined,
       stopped: false,
     };
     this.running.set(uri, run);
+    if (run.native || !isDirectory) {
+      this.attachWatcher(uri, run, root);
+    }
     if (isDirectory) {
       await this.addDirectory(uri, run, root, state.recursive);
-    } else {
-      this.attachWatcher(uri, run, root);
     }
   }
 
@@ -200,14 +211,17 @@ export class ResourceWatchService {
     return relative(run.root, path).split(sep).join("/");
   }
 
-  // Watches one directory, and its subdirectories when the watch is recursive, skipping excluded trees.
-  private async addDirectory(uri: string, run: Running, dir: string, recursive: boolean): Promise<void> {
+  // Lists one directory, and its subdirectories when the watch is recursive, skipping excluded trees, and watches each
+  // unless a native watch already covers it. Returns the paths that were not known before.
+  private async addDirectory(uri: string, run: Running, dir: string, recursive: boolean): Promise<string[]> {
+    const found: string[] = [];
     const queue = [dir];
     while (queue.length > 0 && !run.stopped) {
       const current = queue.pop() as string;
-      if (!this.attachWatcher(uri, run, current)) {
-        return;
+      if (run.native ? this.listingFull(run) : !this.attachWatcher(uri, run, current)) {
+        return found;
       }
+      run.listed += 1;
       let entries;
       try {
         entries = await readdir(current, { withFileTypes: true });
@@ -219,19 +233,28 @@ export class ResourceWatchService {
         if (run.excluded(this.relativeOf(run, path))) {
           continue;
         }
-        run.known.add(path);
+        if (!run.known.has(path)) {
+          run.known.add(path);
+          found.push(path);
+        }
         if (recursive && entry.isDirectory()) {
           queue.push(path);
         }
       }
     }
+    return found;
+  }
+
+  private listingFull(run: Running): boolean {
+    return run.listed >= (this.options.maxDirectories ?? MAX_DIRECTORIES);
   }
 
   private attachWatcher(uri: string, run: Running, path: string): boolean {
     if (run.watched.has(path)) {
       return true;
     }
-    let entry = this.shared.get(path);
+    const key = this.sharedKey(run, path);
+    let entry = this.shared.get(key);
     if (!entry) {
       const cap = this.options.maxDirectories ?? MAX_DIRECTORIES;
       if (this.shared.size >= cap) {
@@ -243,40 +266,49 @@ export class ResourceWatchService {
       }
       try {
         const listeners = new Set<DirectoryListener>();
-        const watcher = this.watch(path, (_event, name) => {
-          for (const listener of [...listeners]) {
-            listener(name);
-          }
-        });
+        const watcher = this.watch(
+          path,
+          (event, name) => {
+            for (const listener of [...listeners]) {
+              listener(event, name);
+            }
+          },
+          run.native,
+        );
         watcher.on("error", () => undefined);
         entry = { watcher, listeners };
-        this.shared.set(path, entry);
+        this.shared.set(key, entry);
       } catch (err) {
         log.debug(`cannot watch ${path}`, err instanceof Error ? err.message : err);
         return true;
       }
     }
-    const listener: DirectoryListener = (name) => this.onEvent(uri, run, path, name);
+    const listener: DirectoryListener = (event, name) => this.onEvent(uri, run, path, event, name);
     entry.listeners.add(listener);
     run.watched.set(path, listener);
     return true;
   }
 
+  private sharedKey(run: Running, path: string): string {
+    return `${run.native ? "tree" : "directory"}:${path}`;
+  }
+
   private unwatch(run: Running, path: string): void {
     const listener = run.watched.get(path);
     run.watched.delete(path);
-    const entry = this.shared.get(path);
+    const key = this.sharedKey(run, path);
+    const entry = this.shared.get(key);
     if (!entry || !listener) {
       return;
     }
     entry.listeners.delete(listener);
     if (entry.listeners.size === 0) {
       entry.watcher.close();
-      this.shared.delete(path);
+      this.shared.delete(key);
     }
   }
 
-  private onEvent(uri: string, run: Running, base: string, name: string | Buffer | null): void {
+  private onEvent(uri: string, run: Running, base: string, event: WatchEventType, name: string | Buffer | null): void {
     if (run.stopped) {
       return;
     }
@@ -286,7 +318,9 @@ export class ResourceWatchService {
       return;
     }
     this.options.onActivity?.(path);
-    run.pending.add(path);
+    if (run.pending.get(path) !== "rename") {
+      run.pending.set(path, event);
+    }
     clearTimeout(run.timer);
     run.timer = setTimeout(() => {
       run.timer = undefined;
@@ -299,11 +333,11 @@ export class ResourceWatchService {
     const paths = [...run.pending];
     run.pending.clear();
     const changes: ResourceChange[] = [];
-    for (const path of paths) {
+    for (const [path, event] of paths) {
       if (run.stopped) {
         return;
       }
-      await this.classify(uri, run, path, changes);
+      await this.classify(uri, run, path, event, changes);
     }
     if (run.stopped || changes.length === 0 || !this.core.store.has(uri)) {
       return;
@@ -321,7 +355,7 @@ export class ResourceWatchService {
     return run.included(this.relativeOf(run, localPath(change.uri)));
   }
 
-  private async classify(uri: string, run: Running, path: string, changes: ResourceChange[]): Promise<void> {
+  private async classify(uri: string, run: Running, path: string, event: WatchEventType, changes: ResourceChange[]): Promise<void> {
     let info;
     try {
       info = await lstat(path);
@@ -329,22 +363,21 @@ export class ResourceWatchService {
       this.forget(run, path, changes);
       return;
     }
-    const existed = run.known.has(path);
+    const known = run.known.has(path);
+    const existed = known || (run.native && this.listingFull(run) && event === "change");
     run.known.add(path);
     changes.push({ uri: cwdToUri(path), type: existed ? ResourceChangeType.Updated : ResourceChangeType.Added });
     if (!existed && info.isDirectory() && run.state.recursive) {
-      await this.addDirectory(uri, run, path, true);
-      for (const found of [...run.known]) {
-        if (found !== path && found.startsWith(path + sep) && !changes.some((change) => change.uri === cwdToUri(found))) {
-          changes.push({ uri: cwdToUri(found), type: ResourceChangeType.Added });
-        }
+      for (const found of await this.addDirectory(uri, run, path, true)) {
+        changes.push({ uri: cwdToUri(found), type: ResourceChangeType.Added });
       }
     }
   }
 
   // A path that is gone takes its watchers, and whatever was known below it, with it.
   private forget(run: Running, path: string, changes: ResourceChange[]): void {
-    if (!run.known.delete(path) && !run.watched.has(path)) {
+    const unlisted = run.native && this.listingFull(run);
+    if (!run.known.delete(path) && !run.watched.has(path) && !unlisted) {
       return;
     }
     changes.push({ uri: cwdToUri(path), type: ResourceChangeType.Deleted });
